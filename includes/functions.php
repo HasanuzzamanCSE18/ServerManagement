@@ -118,6 +118,11 @@ function detect_cms(string $url, string $body, array $headers = []): array
     if (stripos($body, 'wp-content') !== false || stripos($body, 'wp-includes') !== false) {
         $cms = 'WordPress';
         $version = detect_wp_version($url, $body);
+    } elseif (stripos($headerBlob, 'mage-cache-sessid') !== false || stripos($headerBlob, 'X-Magento') !== false
+        || stripos($body, 'Mage.Cookies') !== false || stripos($body, 'Magento_Theme') !== false
+        || preg_match('#/static/version\d+/frontend/#i', $body)) {
+        $cms = 'Magento';
+        $version = magento_version_check($url);
     } elseif (stripos($body, '/sites/default/files') !== false || stripos($body, 'Drupal.settings') !== false) {
         $cms = 'Drupal';
     } elseif (stripos($body, 'Joomla') !== false) {
@@ -131,6 +136,101 @@ function detect_cms(string $url, string $body, array $headers = []): array
     }
 
     return ['cms' => $cms, 'version' => $version];
+}
+
+/**
+ * Try to read the installed Magento version from the store's own
+ * /magento_version endpoint. Many stores disable this for security, in
+ * which case this just returns null — there is no reliable fallback
+ * without admin API access.
+ */
+function magento_version_check(string $baseUrl): ?string
+{
+    $root = rtrim($baseUrl, '/');
+    $probe = http_probe($root . '/magento_version', 6);
+    if ($probe['ok'] && $probe['status'] === 200 && preg_match('/Magento\/([\d.]+)/i', $probe['body'], $m)) {
+        return $m[1];
+    }
+
+    return null;
+}
+
+/**
+ * Known end-of-life PHP minor versions (no more security patches from
+ * php.net). Kept as a small static table since this changes only once or
+ * twice a year — update when a new minor version reaches EOL.
+ * See https://www.php.net/supported-versions.php
+ */
+function php_eol_versions(): array
+{
+    return ['5', '7.0', '7.1', '7.2', '7.3', '7.4', '8.0', '8.1'];
+}
+
+/**
+ * Call a host's cPanel UAPI to read the PHP version configured for a
+ * specific domain's vhost (cPanel's "MultiPHP Manager"). Needs an API
+ * token generated in cPanel under Security > Manage API Tokens — scope it
+ * to LangPHP / MultiPHP Manager only, not full account access.
+ *
+ * Results are cached per (host, username, token) for the lifetime of the
+ * current PHP process, since the same cPanel account is often reused
+ * across several sites in one check run.
+ */
+function cpanel_get_php_version(string $host, string $username, string $apiToken, string $domain): ?string
+{
+    static $vhostCache = [];
+
+    $cacheKey = md5($host . '|' . $username . '|' . $apiToken);
+
+    if (!array_key_exists($cacheKey, $vhostCache)) {
+        $vhostCache[$cacheKey] = cpanel_fetch_vhost_versions($host, $username, $apiToken);
+    }
+
+    $vhosts = $vhostCache[$cacheKey];
+    if ($vhosts === null) {
+        return null;
+    }
+
+    $domain = preg_replace('#^www\.#i', '', strtolower($domain));
+
+    foreach ($vhosts as $vhost) {
+        $vhostDomain = preg_replace('#^www\.#i', '', strtolower($vhost['vhost'] ?? ''));
+        if ($vhostDomain === $domain) {
+            // e.g. "ea-php81" -> "8.1"
+            if (preg_match('/php(\d)(\d+)/i', (string) ($vhost['version'] ?? ''), $m)) {
+                return $m[1] . '.' . $m[2];
+            }
+        }
+    }
+
+    return null;
+}
+
+function cpanel_fetch_vhost_versions(string $host, string $username, string $apiToken): ?array
+{
+    $url = 'https://' . rtrim($host, '/') . ':2083/execute/LangPHP/php_get_vhost_versions';
+
+    $context = stream_context_create([
+        'http' => [
+            'method' => 'GET',
+            'timeout' => 10,
+            'ignore_errors' => true,
+            'header' => "Authorization: cpanel {$username}:{$apiToken}\r\n",
+        ],
+        'ssl' => ['verify_peer' => true, 'verify_peer_name' => true],
+    ]);
+
+    $body = @file_get_contents($url, false, $context);
+    if ($body === false) {
+        return null;
+    }
+
+    $data = json_decode($body, true);
+    if (!is_array($data) || empty($data['data'])) {
+        return null;
+    }
+
+    return $data['data'];
 }
 
 function detect_wp_version(string $baseUrl, string $homepageBody): ?string
@@ -391,6 +491,21 @@ function compute_risk(array $check, int $sslWarnDays, int $updateWarnDays, int $
         $reasons[] = "{$check['wp_theme_updates_count']}টা থিমের আপডেট বাকি";
     }
 
+    if (!empty($check['php_version'])) {
+        $majorMinor = implode('.', array_slice(explode('.', $check['php_version']), 0, 2));
+        if (in_array($majorMinor, php_eol_versions(), true)) {
+            $level = 'red';
+            $reasons[] = "PHP {$check['php_version']}-এর সাপোর্ট শেষ হয়ে গেছে, আপডেট জরুরি";
+        }
+    }
+
+    $magentoLatest = get_setting('magento_latest_version', '');
+    if (!empty($check['magento_version']) && !empty($magentoLatest)
+        && version_compare($check['magento_version'], $magentoLatest, '<')) {
+        $level = $level === 'red' ? 'red' : 'yellow';
+        $reasons[] = "Magento আপডেট আছে ({$check['magento_version']} → {$magentoLatest})";
+    }
+
     return ['level' => $level, 'reason' => $reasons ? implode('; ', $reasons) : 'সব ঠিক আছে'];
 }
 
@@ -425,6 +540,8 @@ function run_site_check(array $site): array
         'domain_days_left' => null,
         'security_headers_missing' => null,
         'exposed_paths_json' => null,
+        'php_version' => null,
+        'magento_version' => null,
     ];
 
     $domain = domain_expiry_check($site['url']);
@@ -437,6 +554,21 @@ function run_site_check(array $site): array
 
         $exposed = check_exposed_paths($site['url']);
         $checkData['exposed_paths_json'] = $exposed ? json_encode($exposed) : null;
+    }
+
+    if ($cmsInfo['cms'] === 'Magento' || $site['cms'] === 'Magento') {
+        $checkData['cms_detected'] = 'Magento';
+        $checkData['magento_version'] = $cmsInfo['version'] ?? magento_version_check($site['url']);
+    }
+
+    if (!empty($site['cpanel_host']) && !empty($site['cpanel_username']) && !empty($site['cpanel_api_token'])) {
+        $domainForLookup = parse_url($site['url'], PHP_URL_HOST) ?: $site['url'];
+        $checkData['php_version'] = cpanel_get_php_version(
+            $site['cpanel_host'],
+            $site['cpanel_username'],
+            $site['cpanel_api_token'],
+            $domainForLookup
+        );
     }
 
     if (($cmsInfo['cms'] === 'WordPress' || $site['cms'] === 'WordPress') && !empty($site['api_key'])) {
@@ -461,9 +593,9 @@ function run_site_check(array $site): array
 
     $stmt = get_db()->prepare(
         'INSERT INTO site_checks
-            (site_id, http_status, is_up, response_time_ms, ssl_valid, ssl_expires_at, ssl_days_left, cms_detected, cms_version, wp_core_latest, wp_plugin_updates_count, wp_theme_updates_count, wp_details_json, domain_expiry_date, domain_days_left, security_headers_missing, exposed_paths_json, risk_level, risk_reason)
+            (site_id, http_status, is_up, response_time_ms, ssl_valid, ssl_expires_at, ssl_days_left, cms_detected, cms_version, wp_core_latest, wp_plugin_updates_count, wp_theme_updates_count, wp_details_json, domain_expiry_date, domain_days_left, security_headers_missing, exposed_paths_json, php_version, magento_version, risk_level, risk_reason)
          VALUES
-            (:site_id, :http_status, :is_up, :response_time_ms, :ssl_valid, :ssl_expires_at, :ssl_days_left, :cms_detected, :cms_version, :wp_core_latest, :wp_plugin_updates_count, :wp_theme_updates_count, :wp_details_json, :domain_expiry_date, :domain_days_left, :security_headers_missing, :exposed_paths_json, :risk_level, :risk_reason)'
+            (:site_id, :http_status, :is_up, :response_time_ms, :ssl_valid, :ssl_expires_at, :ssl_days_left, :cms_detected, :cms_version, :wp_core_latest, :wp_plugin_updates_count, :wp_theme_updates_count, :wp_details_json, :domain_expiry_date, :domain_days_left, :security_headers_missing, :exposed_paths_json, :php_version, :magento_version, :risk_level, :risk_reason)'
     );
     $stmt->execute($checkData);
 

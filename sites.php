@@ -34,6 +34,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $db->prepare('UPDATE sites SET hosting_renewal_date = ? WHERE id = ?')->execute([$renewalDate !== '' ? $renewalDate : null, $id]);
         header('Location: sites.php');
         exit;
+    } elseif ($action === 'set_cpanel') {
+        $id = (int) ($_POST['id'] ?? 0);
+        $cpanelHost = trim($_POST['cpanel_host'] ?? '');
+        $cpanelUsername = trim($_POST['cpanel_username'] ?? '');
+        $cpanelToken = trim($_POST['cpanel_api_token'] ?? '');
+
+        if ($cpanelToken !== '') {
+            $db->prepare('UPDATE sites SET cpanel_host = ?, cpanel_username = ?, cpanel_api_token = ? WHERE id = ?')
+                ->execute([$cpanelHost ?: null, $cpanelUsername ?: null, $cpanelToken, $id]);
+        } else {
+            // Token left blank on purpose = keep the one already stored, only update host/username.
+            $db->prepare('UPDATE sites SET cpanel_host = ?, cpanel_username = ? WHERE id = ?')
+                ->execute([$cpanelHost ?: null, $cpanelUsername ?: null, $id]);
+        }
+        header('Location: sites.php');
+        exit;
+    } elseif ($action === 'clear_cpanel') {
+        $id = (int) ($_POST['id'] ?? 0);
+        $db->prepare('UPDATE sites SET cpanel_host = NULL, cpanel_username = NULL, cpanel_api_token = NULL WHERE id = ?')->execute([$id]);
+        header('Location: sites.php');
+        exit;
     } elseif ($action === 'regenerate_key') {
         $id = (int) ($_POST['id'] ?? 0);
         $newKey = bin2hex(random_bytes(20));
@@ -80,6 +101,7 @@ require __DIR__ . '/includes/layout_top.php';
                     <select name="provider" class="w-full border rounded px-3 py-2 text-sm">
                         <option value="Hostnin">Hostnin</option>
                         <option value="HexaZN">HexaZN</option>
+                        <option value="HostGator">HostGator</option>
                         <option value="Other">Other</option>
                     </select>
                 </div>
@@ -87,6 +109,7 @@ require __DIR__ . '/includes/layout_top.php';
                     <label class="block text-xs text-gray-500 mb-1">এই সাইট কী দিয়ে বানানো</label>
                     <select name="cms" class="w-full border rounded px-3 py-2 text-sm">
                         <option value="WordPress">WordPress</option>
+                        <option value="Magento">Magento</option>
                         <option value="unknown">অন্য কিছু / জানা নেই (অটো-ডিটেক্ট হবে)</option>
                     </select>
                     <p class="text-xs text-gray-400 mt-1">WordPress বাছলে একটা API key তৈরি হবে — নিচে সেটা দিয়ে mu-plugin বসাতে হবে।</p>
@@ -98,6 +121,10 @@ require __DIR__ . '/includes/layout_top.php';
                         <li>ফাইলের ভেতরে <code>SM_MONITOR_SECRET</code>-এর জায়গায় এই সাইটের API key বসান</li>
                         <li>ফাইলটি <code>wp-content/mu-plugins/</code> ফোল্ডারে আপলোড করুন (ফোল্ডার না থাকলে বানিয়ে নিন)</li>
                     </ol>
+                </div>
+                <div class="bg-slate-50 border rounded p-3 text-xs text-gray-600 leading-relaxed">
+                    <p class="font-semibold mb-1">PHP ভার্সন চেক করতে চাইলে (ঐচ্ছিক):</p>
+                    <p>সাইট যোগ করার পর টেবিলে "cPanel (PHP চেক)" কলামে hostname, cPanel ইউজারনেম আর একটা API token দিন। টোকেন cPanel-এর <strong>Security → Manage API Tokens</strong> থেকে বানান, এবং শুধু <strong>LangPHP / MultiPHP Manager</strong> স্কোপে সীমাবদ্ধ রাখুন — পুরো একাউন্ট access দেওয়ার দরকার নেই।</p>
                 </div>
                 <div>
                     <label class="block text-xs text-gray-500 mb-1">নোট (ঐচ্ছিক)</label>
@@ -117,6 +144,7 @@ require __DIR__ . '/includes/layout_top.php';
                         <th class="px-4 py-3">প্রোভাইডার</th>
                         <th class="px-4 py-3">CMS / API Key</th>
                         <th class="px-4 py-3">হোস্টিং রিনিউয়াল</th>
+                        <th class="px-4 py-3">cPanel (PHP চেক)</th>
                         <th class="px-4 py-3">স্ট্যাটাস</th>
                         <th class="px-4 py-3">অ্যাকশন</th>
                     </tr>
@@ -154,6 +182,28 @@ require __DIR__ . '/includes/layout_top.php';
                             </form>
                         </td>
                         <td class="px-4 py-3">
+                            <details>
+                                <summary class="text-xs text-sky-600 cursor-pointer select-none">
+                                    <?= $site['cpanel_api_token'] ? 'কনফিগার করা আছে' : 'সেটআপ করুন' ?>
+                                </summary>
+                                <form method="post" class="mt-2 space-y-1 w-48">
+                                    <input type="hidden" name="action" value="set_cpanel">
+                                    <input type="hidden" name="id" value="<?= $site['id'] ?>">
+                                    <input type="text" name="cpanel_host" value="<?= htmlspecialchars($site['cpanel_host'] ?? '') ?>" placeholder="cpanel হোস্ট (যেমনঃ gatorNNN.hostgator.com)" class="w-full text-xs border rounded px-2 py-1">
+                                    <input type="text" name="cpanel_username" value="<?= htmlspecialchars($site['cpanel_username'] ?? '') ?>" placeholder="cPanel ইউজারনেম" class="w-full text-xs border rounded px-2 py-1">
+                                    <input type="password" name="cpanel_api_token" placeholder="<?= $site['cpanel_api_token'] ? 'নতুন API token (খালি রাখলে আগেরটাই থাকবে)' : 'API token' ?>" class="w-full text-xs border rounded px-2 py-1" autocomplete="new-password">
+                                    <button class="text-xs text-sky-600 hover:underline">সেভ</button>
+                                </form>
+                                <?php if ($site['cpanel_api_token']): ?>
+                                <form method="post" class="mt-1" onsubmit="return confirm('cPanel কানেকশন মুছে ফেলতে চান?');">
+                                    <input type="hidden" name="action" value="clear_cpanel">
+                                    <input type="hidden" name="id" value="<?= $site['id'] ?>">
+                                    <button class="text-xs text-red-500 hover:underline">কানেকশন মুছুন</button>
+                                </form>
+                                <?php endif; ?>
+                            </details>
+                        </td>
+                        <td class="px-4 py-3">
                             <?= $site['is_active'] ? '<span class="text-emerald-600">সক্রিয়</span>' : '<span class="text-gray-400">বন্ধ</span>' ?>
                         </td>
                         <td class="px-4 py-3 space-x-2">
@@ -171,7 +221,7 @@ require __DIR__ . '/includes/layout_top.php';
                     </tr>
                 <?php endforeach; ?>
                 <?php if (empty($sites)): ?>
-                    <tr><td colspan="6" class="px-4 py-6 text-center text-gray-400">কোনো সাইট নেই।</td></tr>
+                    <tr><td colspan="7" class="px-4 py-6 text-center text-gray-400">কোনো সাইট নেই।</td></tr>
                 <?php endif; ?>
                 </tbody>
             </table>

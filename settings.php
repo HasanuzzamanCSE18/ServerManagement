@@ -19,6 +19,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         set_setting('update_warn_days', (string)(int)($_POST['update_warn_days'] ?? 60));
         set_setting('domain_warn_days', (string)(int)($_POST['domain_warn_days'] ?? 30));
         set_setting('hosting_renewal_warn_days', (string)(int)($_POST['hosting_renewal_warn_days'] ?? 14));
+        set_setting('magento_latest_version', trim($_POST['magento_latest_version'] ?? ''));
         $saved = true;
     } elseif ($action === 'test_telegram') {
         $testResult = telegram_send('✅ ServerManagement থেকে টেস্ট মেসেজ। Telegram নোটিফিকেশন ঠিকভাবে কাজ করছে।');
@@ -52,6 +53,7 @@ $sslWarnVal = get_setting('ssl_warn_days', '14');
 $updateWarnVal = get_setting('update_warn_days', '60');
 $domainWarnVal = get_setting('domain_warn_days', '30');
 $hostingWarnVal = get_setting('hosting_renewal_warn_days', '14');
+$magentoLatestVal = get_setting('magento_latest_version', '');
 
 require __DIR__ . '/includes/layout_top.php';
 ?>
@@ -94,6 +96,11 @@ require __DIR__ . '/includes/layout_top.php';
             <div>
                 <label class="block text-xs text-gray-500 mb-1">হোস্টিং রিনিউয়ালের কত দিন আগে Warning (দিন)</label>
                 <input type="number" name="hosting_renewal_warn_days" value="<?= htmlspecialchars($hostingWarnVal) ?>" class="w-full border rounded px-3 py-2 text-sm">
+            </div>
+            <div>
+                <label class="block text-xs text-gray-500 mb-1">Magento সর্বশেষ স্টেবল ভার্সন (ঐচ্ছিক, ম্যানুয়ালি আপডেট করতে হবে)</label>
+                <input type="text" name="magento_latest_version" value="<?= htmlspecialchars($magentoLatestVal) ?>" placeholder="যেমনঃ 2.4.7" class="w-full border rounded px-3 py-2 text-sm">
+                <p class="text-xs text-gray-400 mt-1">Magento-এর কোনো automatic update-check API নেই, তাই এখানে সর্বশেষ ভার্সনটা মাঝে মাঝে ম্যানুয়ালি বসিয়ে দিলে ড্যাশবোর্ড তুলনা করে দেখাবে। সর্বশেষ ভার্সন <a href="https://experienceleague.adobe.com/en/docs/commerce-operations/release/notes/overview" target="_blank" class="text-sky-600 underline">এখানে</a> দেখুন।</p>
             </div>
             <button class="bg-sky-600 text-white rounded px-4 py-2 text-sm font-medium hover:bg-sky-700">সেভ করুন</button>
         </form>

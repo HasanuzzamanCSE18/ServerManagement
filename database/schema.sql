@@ -9,6 +9,9 @@ CREATE TABLE IF NOT EXISTS sites (
     cms VARCHAR(50) NOT NULL DEFAULT 'unknown',
     api_key VARCHAR(100) DEFAULT NULL,
     hosting_renewal_date DATE DEFAULT NULL,
+    cpanel_host VARCHAR(255) DEFAULT NULL,
+    cpanel_username VARCHAR(100) DEFAULT NULL,
+    cpanel_api_token VARCHAR(255) DEFAULT NULL,
     notes TEXT,
     is_active TINYINT(1) NOT NULL DEFAULT 1,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -34,6 +37,8 @@ CREATE TABLE IF NOT EXISTS site_checks (
     domain_days_left INT DEFAULT NULL,
     security_headers_missing TEXT DEFAULT NULL,
     exposed_paths_json TEXT DEFAULT NULL,
+    php_version VARCHAR(20) DEFAULT NULL,
+    magento_version VARCHAR(30) DEFAULT NULL,
     risk_level ENUM('green','yellow','red') NOT NULL DEFAULT 'green',
     risk_reason TEXT,
     checked_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -59,4 +64,5 @@ INSERT IGNORE INTO settings (`key`, `value`) VALUES
     ('ssl_warn_days', '14'),
     ('update_warn_days', '60'),
     ('domain_warn_days', '30'),
-    ('hosting_renewal_warn_days', '14');
+    ('hosting_renewal_warn_days', '14'),
+    ('magento_latest_version', '');

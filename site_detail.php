@@ -80,6 +80,24 @@ require __DIR__ . '/includes/layout_top.php';
                 <div class="text-xs text-gray-400">গড় রেসপন্স টাইম</div>
                 <div class="font-medium"><?= $check['response_time_ms'] !== null ? (int)$check['response_time_ms'] . ' ms' : '-' ?></div>
             </div>
+            <?php if ($check['php_version'] || ($site['cpanel_api_token'] ?? null)): ?>
+            <div>
+                <div class="text-xs text-gray-400">PHP ভার্সন (cPanel)</div>
+                <?php $phpMajorMinor = $check['php_version'] ? implode('.', array_slice(explode('.', $check['php_version']), 0, 2)) : null; ?>
+                <div class="font-medium <?= ($phpMajorMinor && in_array($phpMajorMinor, php_eol_versions(), true)) ? 'text-red-600' : '' ?>">
+                    <?= $check['php_version'] ? 'PHP ' . htmlspecialchars($check['php_version']) : 'যাচাই করা যায়নি' ?>
+                    <?php if ($phpMajorMinor && in_array($phpMajorMinor, php_eol_versions(), true)): ?>
+                        <span class="text-xs">(সাপোর্ট শেষ)</span>
+                    <?php endif; ?>
+                </div>
+            </div>
+            <?php endif; ?>
+            <?php if ($check['magento_version']): ?>
+            <div>
+                <div class="text-xs text-gray-400">Magento ভার্সন</div>
+                <div class="font-medium"><?= htmlspecialchars($check['magento_version']) ?></div>
+            </div>
+            <?php endif; ?>
         </div>
 
         <div class="mt-5">
