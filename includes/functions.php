@@ -1,0 +1,512 @@
+<?php
+
+require_once __DIR__ . '/db.php';
+
+/**
+ * Fetch a URL and return status code, response time, final headers/body.
+ * Uses native PHP streams (no curl extension dependency) so it works
+ * regardless of which optional extensions a given PHP build has loaded.
+ */
+function http_probe(string $url, int $timeoutSeconds = 10): array
+{
+    $context = stream_context_create([
+        'http' => [
+            'method' => 'GET',
+            'timeout' => $timeoutSeconds,
+            'follow_location' => 1,
+            'max_redirects' => 5,
+            'user_agent' => 'ServerManagement-Monitor/1.0',
+            'ignore_errors' => true,
+        ],
+        'ssl' => [
+            'verify_peer' => true,
+            'verify_peer_name' => true,
+        ],
+    ]);
+
+    $start = microtime(true);
+    $body = @file_get_contents($url, false, $context);
+    $elapsedMs = (int) round((microtime(true) - $start) * 1000);
+
+    $httpStatus = null;
+    if (isset($http_response_header) && is_array($http_response_header)) {
+        foreach ($http_response_header as $headerLine) {
+            if (preg_match('/^HTTP\/\d(?:\.\d)?\s+(\d{3})/', $headerLine, $m)) {
+                $httpStatus = (int) $m[1];
+            }
+        }
+    }
+
+    $error = $body === false ? (error_get_last()['message'] ?? 'Request failed') : '';
+
+    return [
+        'ok' => $body !== false && $httpStatus !== null,
+        'status' => $httpStatus,
+        'body' => $body ?: '',
+        'headers' => $http_response_header ?? [],
+        'response_time_ms' => $elapsedMs,
+        'error' => $error,
+    ];
+}
+
+/**
+ * Check SSL certificate expiry for a host using a raw socket (works even if curl body fetch fails).
+ */
+function ssl_check(string $host, int $port = 443, int $timeoutSeconds = 8): array
+{
+    $result = ['valid' => null, 'expires_at' => null, 'days_left' => null, 'error' => null];
+
+    $context = stream_context_create([
+        'ssl' => [
+            'capture_peer_cert' => true,
+            'verify_peer' => false,
+            'verify_peer_name' => false,
+        ],
+    ]);
+
+    $stream = @stream_socket_client(
+        "ssl://{$host}:{$port}",
+        $errno,
+        $errstr,
+        $timeoutSeconds,
+        STREAM_CLIENT_CONNECT,
+        $context
+    );
+
+    if (!$stream) {
+        $result['valid'] = false;
+        $result['error'] = $errstr ?: 'Connection failed';
+        return $result;
+    }
+
+    $params = stream_context_get_params($stream);
+    fclose($stream);
+
+    if (empty($params['options']['ssl']['peer_certificate'])) {
+        $result['valid'] = false;
+        $result['error'] = 'No certificate found';
+        return $result;
+    }
+
+    $cert = openssl_x509_parse($params['options']['ssl']['peer_certificate']);
+    if (!$cert || empty($cert['validTo_time_t'])) {
+        $result['valid'] = false;
+        $result['error'] = 'Could not parse certificate';
+        return $result;
+    }
+
+    $expiresAt = (int) $cert['validTo_time_t'];
+    $daysLeft = (int) floor(($expiresAt - time()) / 86400);
+
+    $result['valid'] = $daysLeft > 0;
+    $result['expires_at'] = date('Y-m-d', $expiresAt);
+    $result['days_left'] = $daysLeft;
+
+    return $result;
+}
+
+/**
+ * Best-effort CMS/framework + version detection from the homepage HTML and headers.
+ */
+function detect_cms(string $url, string $body, array $headers = []): array
+{
+    $cms = 'unknown';
+    $version = null;
+
+    $headerBlob = implode("\n", $headers);
+
+    if (stripos($body, 'wp-content') !== false || stripos($body, 'wp-includes') !== false) {
+        $cms = 'WordPress';
+        $version = detect_wp_version($url, $body);
+    } elseif (stripos($body, '/sites/default/files') !== false || stripos($body, 'Drupal.settings') !== false) {
+        $cms = 'Drupal';
+    } elseif (stripos($body, 'Joomla') !== false) {
+        $cms = 'Joomla';
+    } elseif (stripos($headerBlob, 'cdn.shopify.com') !== false || stripos($body, 'cdn.shopify.com') !== false || stripos($headerBlob, 'Shopify') !== false) {
+        $cms = 'Shopify';
+    } elseif (preg_match('/\b([a-z0-9_]+)_session=/i', $headerBlob, $m) && stripos($headerBlob, 'XSRF-TOKEN') !== false) {
+        $cms = 'Laravel';
+    } elseif (preg_match('/<meta\s+name=["\']generator["\']\s+content=["\']([^"\']+)["\']/i', $body, $m)) {
+        $cms = trim($m[1]);
+    }
+
+    return ['cms' => $cms, 'version' => $version];
+}
+
+function detect_wp_version(string $baseUrl, string $homepageBody): ?string
+{
+    if (preg_match('/<meta\s+name=["\']generator["\']\s+content=["\']WordPress\s+([\d.]+)["\']/i', $homepageBody, $m)) {
+        return $m[1];
+    }
+
+    $root = rtrim($baseUrl, '/');
+
+    $readme = http_probe($root . '/readme.html', 6);
+    if ($readme['ok'] && preg_match('/Version\s+([\d.]+)/i', $readme['body'], $m)) {
+        return $m[1];
+    }
+
+    return null;
+}
+
+/**
+ * Call a WordPress site's sm-monitor mu-plugin endpoint for authoritative
+ * core/plugin/theme version + update data. Returns null if the site has no
+ * api_key configured, or the endpoint is unreachable/unauthorized.
+ */
+function wp_fetch_status(string $baseUrl, string $apiKey): ?array
+{
+    $root = rtrim($baseUrl, '/');
+    $endpoint = $root . '/wp-json/sm-monitor/v1/status';
+
+    $context = stream_context_create([
+        'http' => [
+            'method' => 'GET',
+            'timeout' => 10,
+            'ignore_errors' => true,
+            'header' => "X-SM-Key: {$apiKey}\r\n",
+        ],
+    ]);
+
+    $body = @file_get_contents($endpoint, false, $context);
+    if ($body === false) {
+        return null;
+    }
+
+    $data = json_decode($body, true);
+    return is_array($data) ? $data : null;
+}
+
+/**
+ * Known-good RDAP base URLs per TLD, queried directly (the rdap.org bootstrap
+ * proxy sits behind Cloudflare bot-protection and reliably blocks server-side
+ * PHP requests, so it is not used).
+ */
+function rdap_base_for_tld(string $tld): ?string
+{
+    $map = [
+        'com' => 'https://rdap.verisign.com/com/v1/domain/',
+        'net' => 'https://rdap.verisign.com/net/v1/domain/',
+        'de' => 'https://rdap.denic.de/domain/',
+        'shop' => 'https://rdap.gmoregistry.net/rdap/domain/',
+    ];
+
+    return $map[$tld] ?? null;
+}
+
+/**
+ * Look up a domain's expiry date over RDAP (the modern JSON successor to
+ * WHOIS). Note: some registries (DENIC for .de notably) do not publish an
+ * expiration date over RDAP at all for privacy reasons — in that case this
+ * returns 'unsupported' so the UI can say so instead of showing a blank.
+ */
+function domain_expiry_check(string $url): array
+{
+    $host = parse_url($url, PHP_URL_HOST) ?: $url;
+    $parts = explode('.', $host);
+    $domain = count($parts) >= 2 ? implode('.', array_slice($parts, -2)) : $host;
+    $tld = end($parts);
+
+    $base = rdap_base_for_tld($tld);
+    if ($base === null) {
+        return ['expires_at' => null, 'days_left' => null, 'supported' => false];
+    }
+
+    $context = stream_context_create([
+        'http' => [
+            'method' => 'GET',
+            'timeout' => 8,
+            'follow_location' => 1,
+            'max_redirects' => 5,
+            'ignore_errors' => true,
+            'header' => "Accept: application/rdap+json\r\n",
+        ],
+    ]);
+
+    $body = @file_get_contents($base . $domain, false, $context);
+    if ($body === false) {
+        return ['expires_at' => null, 'days_left' => null, 'supported' => true];
+    }
+
+    $data = json_decode($body, true);
+    if (!is_array($data) || empty($data['events'])) {
+        return ['expires_at' => null, 'days_left' => null, 'supported' => true];
+    }
+
+    foreach ($data['events'] as $event) {
+        if (($event['eventAction'] ?? '') === 'expiration' && !empty($event['eventDate'])) {
+            $timestamp = strtotime($event['eventDate']);
+            if ($timestamp === false) {
+                continue;
+            }
+            return [
+                'expires_at' => date('Y-m-d', $timestamp),
+                'days_left' => (int) floor(($timestamp - time()) / 86400),
+                'supported' => true,
+            ];
+        }
+    }
+
+    // Registry responded but publishes no expiration event (e.g. DENIC/.de).
+    return ['expires_at' => null, 'days_left' => null, 'supported' => false];
+}
+
+/**
+ * TLDs whose registry does not publish an expiration date over RDAP at all
+ * (DENIC/.de withholds it for privacy reasons). Used only to show a useful
+ * message instead of a blank "-" in the UI.
+ */
+function domain_expiry_unavailable_reason(string $url): ?string
+{
+    $host = parse_url($url, PHP_URL_HOST) ?: $url;
+    $tld = strtolower(substr(strrchr($host, '.'), 1));
+
+    if ($tld === 'de') {
+        return 'DENIC (.de) প্রাইভেসি নীতির কারণে RDAP-এ এক্সপায়ারি দেখায় না';
+    }
+
+    return null;
+}
+
+/**
+ * Flag missing common security response headers.
+ */
+function check_security_headers(array $headers): array
+{
+    $headerBlob = implode("\n", $headers);
+    $required = [
+        'Strict-Transport-Security' => 'HSTS',
+        'X-Content-Type-Options' => 'X-Content-Type-Options',
+        'X-Frame-Options' => 'X-Frame-Options (অথবা CSP frame-ancestors)',
+        'Content-Security-Policy' => 'Content-Security-Policy',
+    ];
+
+    $missing = [];
+    foreach ($required as $header => $label) {
+        if (stripos($headerBlob, $header . ':') === false) {
+            // frame-ancestors in CSP covers the same job as X-Frame-Options
+            if ($header === 'X-Frame-Options' && stripos($headerBlob, 'frame-ancestors') !== false) {
+                continue;
+            }
+            $missing[] = $label;
+        }
+    }
+
+    return $missing;
+}
+
+/**
+ * Probe a short list of commonly-sensitive paths to see if any are
+ * publicly exposed. Conservative on purpose: only exact, well-known
+ * filenames, and a plain Apache/Nginx directory-listing signature.
+ */
+function check_exposed_paths(string $baseUrl): array
+{
+    $root = rtrim($baseUrl, '/');
+    $sensitivePaths = ['.env', 'wp-config.php.bak', 'wp-config.bak', '.git/config', 'backup.sql', '.DS_Store'];
+    $exposed = [];
+
+    // Canary: a path that cannot legitimately exist. If the host returns
+    // HTTP 200 for this too, it's a soft-404 page, a maintenance/CDN
+    // interstitial, or a WAF block page — in any of those cases every real
+    // path below would also look "exposed", so skip the whole check rather
+    // than report a false positive.
+    $canary = 'sm-monitor-canary-' . bin2hex(random_bytes(6)) . '.txt';
+    $canaryProbe = http_probe("{$root}/{$canary}", 5);
+    if ($canaryProbe['ok'] && $canaryProbe['status'] === 200) {
+        return [];
+    }
+
+    foreach ($sensitivePaths as $path) {
+        $probe = http_probe("{$root}/{$path}", 5);
+        if ($probe['ok'] && $probe['status'] === 200 && strlen($probe['body']) > 0) {
+            $exposed[] = $path;
+        }
+        usleep(400000); // small gap so rapid-fire probing doesn't trip a host's WAF/rate-limit
+    }
+
+    $listingProbe = http_probe("{$root}/wp-content/uploads/", 5);
+    if ($listingProbe['ok'] && $listingProbe['status'] === 200 && preg_match('/Index of \//i', $listingProbe['body'])) {
+        $exposed[] = 'ডিরেক্টরি লিস্টিং চালু (wp-content/uploads/)';
+    }
+
+    return $exposed;
+}
+
+/**
+ * Decide risk level + reason from a single check's data.
+ */
+function compute_risk(array $check, int $sslWarnDays, int $updateWarnDays, int $domainWarnDays = 30): array
+{
+    $reasons = [];
+    $level = 'green';
+
+    if (!$check['is_up']) {
+        return ['level' => 'red', 'reason' => 'সাইট ডাউন বা রেসপন্স দিচ্ছে না'];
+    }
+
+    if ($check['http_status'] >= 400) {
+        $level = 'red';
+        $reasons[] = 'HTTP ' . $check['http_status'] . ' এরর';
+    }
+
+    if ($check['ssl_valid'] === false) {
+        $level = 'red';
+        $reasons[] = 'SSL সার্টিফিকেট ইনভ্যালিড বা মেয়াদোত্তীর্ণ';
+    } elseif ($check['ssl_days_left'] !== null && $check['ssl_days_left'] <= $sslWarnDays) {
+        $level = $level === 'red' ? 'red' : 'yellow';
+        $reasons[] = 'SSL ' . $check['ssl_days_left'] . ' দিনের মধ্যে এক্সপায়ার হবে';
+    }
+
+    if ($check['domain_days_left'] !== null) {
+        if ($check['domain_days_left'] <= 7) {
+            $level = 'red';
+            $reasons[] = 'ডোমেইন ' . $check['domain_days_left'] . ' দিনের মধ্যে এক্সপায়ার হবে!';
+        } elseif ($check['domain_days_left'] <= $domainWarnDays) {
+            $level = $level === 'red' ? 'red' : 'yellow';
+            $reasons[] = 'ডোমেইন ' . $check['domain_days_left'] . ' দিনের মধ্যে এক্সপায়ার হবে';
+        }
+    }
+
+    if (!empty($check['exposed_paths_json'])) {
+        $exposed = json_decode($check['exposed_paths_json'], true);
+        if (!empty($exposed)) {
+            $level = 'red';
+            $reasons[] = 'সংবেদনশীল পাথ উন্মুক্ত: ' . implode(', ', $exposed);
+        }
+    }
+
+    if (!empty($check['wp_core_latest'])) {
+        $level = $level === 'red' ? 'red' : 'yellow';
+        $reasons[] = "WordPress core আপডেট আছে ({$check['cms_version']} → {$check['wp_core_latest']})";
+    }
+
+    if (!empty($check['wp_plugin_updates_count'])) {
+        $level = $level === 'red' ? 'red' : 'yellow';
+        $reasons[] = "{$check['wp_plugin_updates_count']}টা প্লাগিনের আপডেট বাকি";
+    }
+
+    if (!empty($check['wp_theme_updates_count'])) {
+        $level = $level === 'red' ? 'red' : 'yellow';
+        $reasons[] = "{$check['wp_theme_updates_count']}টা থিমের আপডেট বাকি";
+    }
+
+    return ['level' => $level, 'reason' => $reasons ? implode('; ', $reasons) : 'সব ঠিক আছে'];
+}
+
+/**
+ * Run a full check for one site row and store the result.
+ */
+function run_site_check(array $site): array
+{
+    $sslWarnDays = (int) get_setting('ssl_warn_days', '14');
+
+    $probe = http_probe($site['url']);
+    $host = parse_url($site['url'], PHP_URL_HOST) ?: $site['url'];
+    $ssl = (parse_url($site['url'], PHP_URL_SCHEME) === 'https') ? ssl_check($host) : ['valid' => null, 'expires_at' => null, 'days_left' => null];
+
+    $cmsInfo = $probe['ok'] ? detect_cms($site['url'], $probe['body'], $probe['headers'] ?? []) : ['cms' => null, 'version' => null];
+
+    $checkData = [
+        'site_id' => $site['id'],
+        'http_status' => $probe['status'],
+        'is_up' => $probe['ok'] && $probe['status'] && $probe['status'] < 500 ? 1 : 0,
+        'response_time_ms' => $probe['response_time_ms'],
+        'ssl_valid' => $ssl['valid'] === null ? null : ($ssl['valid'] ? 1 : 0),
+        'ssl_expires_at' => $ssl['expires_at'],
+        'ssl_days_left' => $ssl['days_left'],
+        'cms_detected' => $cmsInfo['cms'],
+        'cms_version' => $cmsInfo['version'],
+        'wp_core_latest' => null,
+        'wp_plugin_updates_count' => null,
+        'wp_theme_updates_count' => null,
+        'wp_details_json' => null,
+        'domain_expiry_date' => null,
+        'domain_days_left' => null,
+        'security_headers_missing' => null,
+        'exposed_paths_json' => null,
+    ];
+
+    $domain = domain_expiry_check($site['url']);
+    $checkData['domain_expiry_date'] = $domain['expires_at'];
+    $checkData['domain_days_left'] = $domain['days_left'];
+
+    if ($probe['ok']) {
+        $missingHeaders = check_security_headers($probe['headers'] ?? []);
+        $checkData['security_headers_missing'] = $missingHeaders ? json_encode($missingHeaders) : null;
+
+        $exposed = check_exposed_paths($site['url']);
+        $checkData['exposed_paths_json'] = $exposed ? json_encode($exposed) : null;
+    }
+
+    if (($cmsInfo['cms'] === 'WordPress' || $site['cms'] === 'WordPress') && !empty($site['api_key'])) {
+        $wpStatus = wp_fetch_status($site['url'], $site['api_key']);
+        if ($wpStatus) {
+            $checkData['cms_detected'] = 'WordPress';
+            $checkData['cms_version'] = $wpStatus['core_version'] ?? $checkData['cms_version'];
+            $checkData['wp_core_latest'] = $wpStatus['core_update_available'] ?? null;
+
+            $pluginUpdates = array_filter($wpStatus['plugins'] ?? [], fn($p) => !empty($p['update_available']));
+            $themeUpdates = array_filter($wpStatus['themes'] ?? [], fn($t) => !empty($t['update_available']));
+
+            $checkData['wp_plugin_updates_count'] = count($pluginUpdates);
+            $checkData['wp_theme_updates_count'] = count($themeUpdates);
+            $checkData['wp_details_json'] = json_encode($wpStatus);
+        }
+    }
+
+    $risk = compute_risk($checkData, $sslWarnDays, (int) get_setting('update_warn_days', '60'), (int) get_setting('domain_warn_days', '30'));
+    $checkData['risk_level'] = $risk['level'];
+    $checkData['risk_reason'] = $risk['reason'];
+
+    $stmt = get_db()->prepare(
+        'INSERT INTO site_checks
+            (site_id, http_status, is_up, response_time_ms, ssl_valid, ssl_expires_at, ssl_days_left, cms_detected, cms_version, wp_core_latest, wp_plugin_updates_count, wp_theme_updates_count, wp_details_json, domain_expiry_date, domain_days_left, security_headers_missing, exposed_paths_json, risk_level, risk_reason)
+         VALUES
+            (:site_id, :http_status, :is_up, :response_time_ms, :ssl_valid, :ssl_expires_at, :ssl_days_left, :cms_detected, :cms_version, :wp_core_latest, :wp_plugin_updates_count, :wp_theme_updates_count, :wp_details_json, :domain_expiry_date, :domain_days_left, :security_headers_missing, :exposed_paths_json, :risk_level, :risk_reason)'
+    );
+    $stmt->execute($checkData);
+
+    return $checkData;
+}
+
+function latest_check_for_site(int $siteId): ?array
+{
+    $stmt = get_db()->prepare(
+        'SELECT * FROM site_checks WHERE site_id = ? ORDER BY checked_at DESC LIMIT 1'
+    );
+    $stmt->execute([$siteId]);
+    $row = $stmt->fetch();
+    return $row ?: null;
+}
+
+/**
+ * Recent checks for a site, newest first — used for the uptime timeline.
+ */
+function check_history_for_site(int $siteId, int $limit = 30): array
+{
+    $stmt = get_db()->prepare(
+        'SELECT is_up, http_status, checked_at FROM site_checks WHERE site_id = ? ORDER BY checked_at DESC LIMIT ' . (int) $limit
+    );
+    $stmt->execute([$siteId]);
+    return $stmt->fetchAll();
+}
+
+/**
+ * Uptime percentage over the last N days for a site.
+ */
+function uptime_percent_for_site(int $siteId, int $days = 7): ?float
+{
+    $stmt = get_db()->prepare(
+        'SELECT COUNT(*) as total, SUM(is_up) as up_count FROM site_checks
+         WHERE site_id = ? AND checked_at >= DATE_SUB(NOW(), INTERVAL ? DAY)'
+    );
+    $stmt->execute([$siteId, $days]);
+    $row = $stmt->fetch();
+
+    if (!$row || (int) $row['total'] === 0) {
+        return null;
+    }
+
+    return round(((int) $row['up_count'] / (int) $row['total']) * 100, 1);
+}

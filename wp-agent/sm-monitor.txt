@@ -1,0 +1,94 @@
+<?php
+/**
+ * Plugin Name: SM Monitor Reporter
+ * Description: Reports WordPress core/plugin/theme version and update status to a
+ *              central Server Management dashboard, over a secret-key-protected
+ *              REST endpoint. Read-only — makes no changes to this site.
+ * Version: 1.0
+ *
+ * INSTALL:
+ * 1. Replace SM_MONITOR_SECRET below with the API key shown for this site in the
+ *    "সাইট ম্যানেজমেন্ট" page of your dashboard.
+ * 2. Upload this file to: wp-content/mu-plugins/sm-monitor.php
+ *    (create the mu-plugins folder if it does not exist yet — WordPress loads
+ *    everything inside it automatically, no activation needed.)
+ */
+
+if (!defined('ABSPATH')) {
+    exit;
+}
+
+define('SM_MONITOR_SECRET', 'REPLACE_WITH_YOUR_SECRET_KEY');
+
+add_action('rest_api_init', function () {
+    register_rest_route('sm-monitor/v1', '/status', [
+        'methods' => 'GET',
+        'callback' => 'sm_monitor_status',
+        'permission_callback' => 'sm_monitor_auth',
+    ]);
+});
+
+function sm_monitor_auth(WP_REST_Request $request)
+{
+    $key = $request->get_header('x-sm-key');
+    return $key && hash_equals(SM_MONITOR_SECRET, (string) $key);
+}
+
+function sm_monitor_status()
+{
+    if (!function_exists('get_plugins')) {
+        require_once ABSPATH . 'wp-admin/includes/plugin.php';
+    }
+    if (!function_exists('wp_update_plugins')) {
+        require_once ABSPATH . 'wp-admin/includes/update.php';
+    }
+
+    wp_version_check();
+    wp_update_plugins();
+    wp_update_themes();
+
+    $coreLatest = null;
+    $coreUpdates = get_core_updates();
+    if (is_array($coreUpdates)) {
+        foreach ($coreUpdates as $update) {
+            if (isset($update->response) && $update->response === 'upgrade') {
+                $coreLatest = $update->current;
+                break;
+            }
+        }
+    }
+
+    $allPlugins = get_plugins();
+    $pluginUpdates = get_site_transient('update_plugins');
+    $plugins = [];
+    foreach ($allPlugins as $file => $data) {
+        $hasUpdate = isset($pluginUpdates->response[$file]);
+        $plugins[] = [
+            'name' => $data['Name'],
+            'version' => $data['Version'],
+            'update_available' => $hasUpdate ? $pluginUpdates->response[$file]->new_version : null,
+            'active' => function_exists('is_plugin_active') ? is_plugin_active($file) : null,
+        ];
+    }
+
+    $allThemes = wp_get_themes();
+    $themeUpdates = get_site_transient('update_themes');
+    $themes = [];
+    foreach ($allThemes as $slug => $theme) {
+        $hasUpdate = isset($themeUpdates->response[$slug]);
+        $themes[] = [
+            'name' => $theme->get('Name'),
+            'version' => $theme->get('Version'),
+            'update_available' => $hasUpdate ? ($themeUpdates->response[$slug]['new_version'] ?? null) : null,
+        ];
+    }
+
+    return [
+        'core_version' => get_bloginfo('version'),
+        'core_update_available' => $coreLatest,
+        'php_version' => PHP_VERSION,
+        'plugins' => $plugins,
+        'themes' => $themes,
+        'generated_at' => current_time('mysql'),
+    ];
+}

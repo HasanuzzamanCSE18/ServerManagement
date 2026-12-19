@@ -1,0 +1,62 @@
+CREATE DATABASE IF NOT EXISTS server_management CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE server_management;
+
+CREATE TABLE IF NOT EXISTS sites (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(150) NOT NULL,
+    url VARCHAR(255) NOT NULL,
+    provider VARCHAR(100) NOT NULL DEFAULT '',
+    cms VARCHAR(50) NOT NULL DEFAULT 'unknown',
+    api_key VARCHAR(100) DEFAULT NULL,
+    hosting_renewal_date DATE DEFAULT NULL,
+    notes TEXT,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS site_checks (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    site_id INT NOT NULL,
+    http_status INT DEFAULT NULL,
+    is_up TINYINT(1) NOT NULL DEFAULT 0,
+    response_time_ms INT DEFAULT NULL,
+    ssl_valid TINYINT(1) DEFAULT NULL,
+    ssl_expires_at DATE DEFAULT NULL,
+    ssl_days_left INT DEFAULT NULL,
+    cms_detected VARCHAR(50) DEFAULT NULL,
+    cms_version VARCHAR(50) DEFAULT NULL,
+    wp_core_latest VARCHAR(20) DEFAULT NULL,
+    wp_plugin_updates_count INT DEFAULT NULL,
+    wp_theme_updates_count INT DEFAULT NULL,
+    wp_details_json LONGTEXT DEFAULT NULL,
+    domain_expiry_date DATE DEFAULT NULL,
+    domain_days_left INT DEFAULT NULL,
+    security_headers_missing TEXT DEFAULT NULL,
+    exposed_paths_json TEXT DEFAULT NULL,
+    risk_level ENUM('green','yellow','red') NOT NULL DEFAULT 'green',
+    risk_reason TEXT,
+    checked_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (site_id) REFERENCES sites(id) ON DELETE CASCADE,
+    INDEX idx_site_checked (site_id, checked_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS users (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    username VARCHAR(100) NOT NULL UNIQUE,
+    password_hash VARCHAR(255) NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS settings (
+    `key` VARCHAR(100) PRIMARY KEY,
+    `value` TEXT
+) ENGINE=InnoDB;
+
+INSERT IGNORE INTO settings (`key`, `value`) VALUES
+    ('telegram_bot_token', ''),
+    ('telegram_chat_id', ''),
+    ('ssl_warn_days', '14'),
+    ('update_warn_days', '60'),
+    ('domain_warn_days', '30'),
+    ('hosting_renewal_warn_days', '14');

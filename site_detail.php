@@ -1,0 +1,209 @@
+<?php
+
+require_once __DIR__ . '/includes/auth.php';
+require_login();
+require_once __DIR__ . '/includes/functions.php';
+
+$siteId = isset($_GET['id']) ? (int) $_GET['id'] : 0;
+
+$stmt = get_db()->prepare('SELECT * FROM sites WHERE id = ?');
+$stmt->execute([$siteId]);
+$site = $stmt->fetch();
+
+if (!$site) {
+    header('Location: index.php');
+    exit;
+}
+
+$check = latest_check_for_site($siteId);
+$details = ($check && $check['wp_details_json']) ? json_decode($check['wp_details_json'], true) : null;
+$history = check_history_for_site($siteId, 30);
+$uptime7 = uptime_percent_for_site($siteId, 7);
+$uptime30 = uptime_percent_for_site($siteId, 30);
+$missingHeaders = ($check && $check['security_headers_missing']) ? json_decode($check['security_headers_missing'], true) : [];
+$exposedPaths = ($check && $check['exposed_paths_json']) ? json_decode($check['exposed_paths_json'], true) : [];
+
+require __DIR__ . '/includes/layout_top.php';
+?>
+
+<div class="mb-4">
+    <a href="index.php" class="text-sm text-sky-600 hover:underline">← ড্যাশবোর্ডে ফিরে যান</a>
+</div>
+
+<div class="bg-white rounded-lg shadow p-6 mb-6">
+    <div class="flex items-center justify-between">
+        <div>
+            <h2 class="font-semibold text-lg"><?= htmlspecialchars($site['name']) ?></h2>
+            <p class="text-sm text-gray-500"><?= htmlspecialchars($site['url']) ?></p>
+        </div>
+        <?php if ($check): ?>
+            <span class="text-xs px-3 py-1 rounded-full <?= $check['risk_level'] === 'green' ? 'bg-emerald-100 text-emerald-700' : ($check['risk_level'] === 'yellow' ? 'bg-amber-100 text-amber-700' : 'bg-red-100 text-red-700') ?>">
+                <?= htmlspecialchars($check['risk_reason']) ?>
+            </span>
+        <?php endif; ?>
+    </div>
+
+    <?php if (!$check): ?>
+        <p class="text-gray-400 mt-4">এখনো কোনো চেক হয়নি।</p>
+    <?php else: ?>
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mt-5 text-sm">
+            <div>
+                <div class="text-xs text-gray-400">আপটাইম (৭ দিন)</div>
+                <div class="font-medium"><?= $uptime7 !== null ? $uptime7 . '%' : '-' ?></div>
+            </div>
+            <div>
+                <div class="text-xs text-gray-400">আপটাইম (৩০ দিন)</div>
+                <div class="font-medium"><?= $uptime30 !== null ? $uptime30 . '%' : '-' ?></div>
+            </div>
+            <div>
+                <div class="text-xs text-gray-400">SSL এক্সপায়ার</div>
+                <div class="font-medium"><?= htmlspecialchars($check['ssl_expires_at'] ?? '-') ?> <?= $check['ssl_days_left'] !== null ? '(' . (int)$check['ssl_days_left'] . ' দিন)' : '' ?></div>
+            </div>
+            <div>
+                <div class="text-xs text-gray-400">ডোমেইন এক্সপায়ার</div>
+                <?php $domainNote = domain_expiry_unavailable_reason($site['url']); ?>
+                <?php if ($check['domain_expiry_date']): ?>
+                    <div class="font-medium <?= ($check['domain_days_left'] !== null && $check['domain_days_left'] <= 30) ? 'text-red-600' : '' ?>">
+                        <?= htmlspecialchars($check['domain_expiry_date']) ?> (<?= (int)$check['domain_days_left'] ?> দিন)
+                    </div>
+                <?php elseif ($domainNote): ?>
+                    <div class="text-xs text-gray-400"><?= htmlspecialchars($domainNote) ?></div>
+                <?php else: ?>
+                    <div class="font-medium">-</div>
+                <?php endif; ?>
+            </div>
+            <div>
+                <div class="text-xs text-gray-400">হোস্টিং রিনিউয়াল</div>
+                <div class="font-medium"><?= htmlspecialchars($site['hosting_renewal_date'] ?? 'সেট করা নেই') ?></div>
+            </div>
+            <div>
+                <div class="text-xs text-gray-400">গড় রেসপন্স টাইম</div>
+                <div class="font-medium"><?= $check['response_time_ms'] !== null ? (int)$check['response_time_ms'] . ' ms' : '-' ?></div>
+            </div>
+        </div>
+
+        <div class="mt-5">
+            <div class="text-xs text-gray-400 mb-2">সাম্প্রতিক চেক হিস্ট্রি (নতুন → পুরনো)</div>
+            <div class="flex gap-1 flex-wrap">
+                <?php foreach (array_reverse($history) as $h): ?>
+                    <span class="w-3 h-5 rounded-sm <?= $h['is_up'] ? 'bg-emerald-400' : 'bg-red-500' ?>" title="<?= htmlspecialchars($h['checked_at']) ?> — HTTP <?= htmlspecialchars((string)$h['http_status']) ?>"></span>
+                <?php endforeach; ?>
+                <?php if (empty($history)): ?>
+                    <span class="text-xs text-gray-400">কোনো হিস্ট্রি নেই।</span>
+                <?php endif; ?>
+            </div>
+        </div>
+
+        <?php if (!empty($missingHeaders) || !empty($exposedPaths)): ?>
+        <div class="mt-5 grid md:grid-cols-2 gap-4">
+            <?php if (!empty($missingHeaders)): ?>
+            <div class="bg-amber-50 border border-amber-200 rounded p-3 text-sm">
+                <div class="font-medium text-amber-700 mb-1">⚠ মিসিং সিকিউরিটি হেডার</div>
+                <ul class="text-xs text-amber-700 list-disc list-inside">
+                    <?php foreach ($missingHeaders as $h): ?>
+                        <li><?= htmlspecialchars($h) ?></li>
+                    <?php endforeach; ?>
+                </ul>
+            </div>
+            <?php endif; ?>
+            <?php if (!empty($exposedPaths)): ?>
+            <div class="bg-red-50 border border-red-200 rounded p-3 text-sm">
+                <div class="font-medium text-red-700 mb-1">🚨 উন্মুক্ত সংবেদনশীল পাথ</div>
+                <ul class="text-xs text-red-700 list-disc list-inside">
+                    <?php foreach ($exposedPaths as $p): ?>
+                        <li><?= htmlspecialchars($p) ?></li>
+                    <?php endforeach; ?>
+                </ul>
+            </div>
+            <?php endif; ?>
+        </div>
+        <?php endif; ?>
+    <?php endif; ?>
+
+    <?php if ($check && !$details): ?>
+        <p class="text-gray-500 mt-5 text-sm border-t pt-4">
+            এই সাইটের জন্য WordPress-নির্দিষ্ট ডেটা নেই। সাইটটা WordPress হলে, "সাইট ম্যানেজমেন্ট" পেজ থেকে API key নিয়ে
+            <code>sm-monitor.php</code> mu-plugin বসিয়ে দিন, তারপর আবার চেক চালান।
+        </p>
+    <?php elseif ($details): ?>
+        <div class="grid grid-cols-2 md:grid-cols-3 gap-4 mt-4 text-sm">
+            <div>
+                <div class="text-xs text-gray-400">WordPress Core</div>
+                <div class="font-medium"><?= htmlspecialchars($details['core_version'] ?? '-') ?></div>
+            </div>
+            <?php if (!empty($details['core_update_available'])): ?>
+                <div>
+                    <div class="text-xs text-gray-400">নতুন ভার্সন পাওয়া যাচ্ছে</div>
+                    <div class="font-medium text-amber-600"><?= htmlspecialchars($details['core_update_available']) ?></div>
+                </div>
+            <?php endif; ?>
+            <div>
+                <div class="text-xs text-gray-400">PHP ভার্সন</div>
+                <div class="font-medium"><?= htmlspecialchars($details['php_version'] ?? '-') ?></div>
+            </div>
+            <div>
+                <div class="text-xs text-gray-400">শেষ রিপোর্ট</div>
+                <div class="font-medium"><?= htmlspecialchars($details['generated_at'] ?? '-') ?></div>
+            </div>
+        </div>
+    <?php endif; ?>
+</div>
+
+<?php if ($details): ?>
+<div class="grid md:grid-cols-2 gap-6">
+    <div class="bg-white rounded-lg shadow overflow-hidden">
+        <div class="px-4 py-3 bg-slate-100 font-semibold text-sm">প্লাগিন (<?= count($details['plugins'] ?? []) ?>টা)</div>
+        <table class="w-full text-sm text-left">
+            <tbody class="divide-y">
+            <?php foreach (($details['plugins'] ?? []) as $plugin): ?>
+                <tr class="<?= !empty($plugin['update_available']) ? 'bg-amber-50' : '' ?>">
+                    <td class="px-4 py-2">
+                        <?= htmlspecialchars($plugin['name']) ?>
+                        <?php if (!$plugin['active']): ?>
+                            <span class="text-xs text-gray-400">(নিষ্ক্রিয়)</span>
+                        <?php endif; ?>
+                    </td>
+                    <td class="px-4 py-2 text-gray-500">v<?= htmlspecialchars($plugin['version']) ?></td>
+                    <td class="px-4 py-2">
+                        <?php if (!empty($plugin['update_available'])): ?>
+                            <span class="text-amber-600 font-medium">→ v<?= htmlspecialchars($plugin['update_available']) ?></span>
+                        <?php else: ?>
+                            <span class="text-emerald-600 text-xs">আপ টু ডেট</span>
+                        <?php endif; ?>
+                    </td>
+                </tr>
+            <?php endforeach; ?>
+            <?php if (empty($details['plugins'])): ?>
+                <tr><td class="px-4 py-3 text-gray-400">কোনো প্লাগিন নেই।</td></tr>
+            <?php endif; ?>
+            </tbody>
+        </table>
+    </div>
+
+    <div class="bg-white rounded-lg shadow overflow-hidden">
+        <div class="px-4 py-3 bg-slate-100 font-semibold text-sm">থিম (<?= count($details['themes'] ?? []) ?>টা)</div>
+        <table class="w-full text-sm text-left">
+            <tbody class="divide-y">
+            <?php foreach (($details['themes'] ?? []) as $theme): ?>
+                <tr class="<?= !empty($theme['update_available']) ? 'bg-amber-50' : '' ?>">
+                    <td class="px-4 py-2"><?= htmlspecialchars($theme['name']) ?></td>
+                    <td class="px-4 py-2 text-gray-500">v<?= htmlspecialchars($theme['version']) ?></td>
+                    <td class="px-4 py-2">
+                        <?php if (!empty($theme['update_available'])): ?>
+                            <span class="text-amber-600 font-medium">→ v<?= htmlspecialchars($theme['update_available']) ?></span>
+                        <?php else: ?>
+                            <span class="text-emerald-600 text-xs">আপ টু ডেট</span>
+                        <?php endif; ?>
+                    </td>
+                </tr>
+            <?php endforeach; ?>
+            <?php if (empty($details['themes'])): ?>
+                <tr><td class="px-4 py-3 text-gray-400">কোনো থিম নেই।</td></tr>
+            <?php endif; ?>
+            </tbody>
+        </table>
+    </div>
+</div>
+<?php endif; ?>
+
+<?php require __DIR__ . '/includes/layout_bottom.php'; ?>
