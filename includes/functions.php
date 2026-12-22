@@ -499,6 +499,44 @@ function check_exposed_paths(string $baseUrl): array
 }
 
 /**
+ * The latest known version for a site's CMS, so the dashboard can show
+ * "current → latest" side by side. Returns null when there's nothing to
+ * compare against (CMS not detected, or no update-check data yet).
+ */
+function cms_latest_version(array $check): ?string
+{
+    if (!empty($check['wp_core_latest'])) {
+        return $check['wp_core_latest'];
+    }
+    if ($check['cms_detected'] === 'WordPress' && !empty($check['cms_version'])) {
+        return $check['cms_version']; // no update reported => already latest
+    }
+    if (!empty($check['magento_version'])) {
+        $latest = get_setting('magento_latest_version', '');
+        return $latest !== '' ? $latest : null;
+    }
+    return null;
+}
+
+/**
+ * Compact summary of this check's security findings, for a single badge:
+ * missing headers + publicly exposed sensitive paths.
+ */
+function security_summary(array $check): array
+{
+    $missing = !empty($check['security_headers_missing']) ? (json_decode($check['security_headers_missing'], true) ?: []) : [];
+    $exposed = !empty($check['exposed_paths_json']) ? (json_decode($check['exposed_paths_json'], true) ?: []) : [];
+
+    if ($exposed) {
+        return ['level' => 'red', 'label' => 'পাথ উন্মুক্ত (' . count($exposed) . ')'];
+    }
+    if ($missing) {
+        return ['level' => 'yellow', 'label' => count($missing) . 'টা হেডার মিসিং'];
+    }
+    return ['level' => 'green', 'label' => 'নিরাপদ'];
+}
+
+/**
  * Decide risk level + reason from a single check's data.
  */
 function compute_risk(array $check, int $sslWarnDays, int $updateWarnDays, int $domainWarnDays = 30): array
@@ -538,6 +576,14 @@ function compute_risk(array $check, int $sslWarnDays, int $updateWarnDays, int $
         if (!empty($exposed)) {
             $level = 'red';
             $reasons[] = 'সংবেদনশীল পাথ উন্মুক্ত: ' . implode(', ', $exposed);
+        }
+    }
+
+    if (!empty($check['security_headers_missing'])) {
+        $missing = json_decode($check['security_headers_missing'], true);
+        if (!empty($missing)) {
+            $level = $level === 'red' ? 'red' : 'yellow';
+            $reasons[] = count($missing) . 'টা সিকিউরিটি হেডার মিসিং';
         }
     }
 

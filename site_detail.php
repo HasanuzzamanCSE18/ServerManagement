@@ -94,11 +94,19 @@ require __DIR__ . '/includes/layout_top.php';
             </div>
             <?php endif; ?>
             <?php if ($check['magento_version']): ?>
+            <?php $magentoLatest = cms_latest_version($check); ?>
             <div>
-                <div class="text-sm text-slate-400">Magento ভার্সন</div>
-                <div class="text-base font-semibold text-slate-800"><?= htmlspecialchars($check['magento_version']) ?></div>
+                <div class="text-sm text-slate-400">Magento ভার্সন (বর্তমান → সর্বশেষ)</div>
+                <div class="text-base font-semibold <?= ($magentoLatest && $magentoLatest !== $check['magento_version']) ? 'text-amber-600' : 'text-slate-800' ?>">
+                    <?= htmlspecialchars($check['magento_version']) ?><?= ($magentoLatest && $magentoLatest !== $check['magento_version']) ? ' → ' . htmlspecialchars($magentoLatest) : '' ?>
+                </div>
             </div>
             <?php endif; ?>
+            <div>
+                <div class="text-sm text-slate-400">সিকিউরিটি</div>
+                <?php $sec = security_summary($check); ?>
+                <div class="text-base font-semibold <?= $sec['level'] === 'red' ? 'text-red-600' : ($sec['level'] === 'yellow' ? 'text-amber-600' : 'text-emerald-600') ?>">🛡 <?= htmlspecialchars($sec['label']) ?></div>
+            </div>
         </div>
 
         <div class="mt-5">

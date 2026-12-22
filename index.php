@@ -69,7 +69,12 @@ require __DIR__ . '/includes/layout_top.php';
             </div>
             <div class="mt-2 text-sm text-slate-600">
                 <?= htmlspecialchars($check['cms_detected'] ?? '-') ?>
-                <?= $check && $check['cms_version'] ? ' v' . htmlspecialchars($check['cms_version']) : '' ?>
+                <?php $latestVersion = $check ? cms_latest_version($check) : null; ?>
+                <?php if ($check && $check['cms_version']): ?>
+                    <span class="<?= ($latestVersion && $latestVersion !== $check['cms_version']) ? 'text-amber-600 font-medium' : '' ?>">
+                        <?= htmlspecialchars($check['cms_version']) ?><?= ($latestVersion && $latestVersion !== $check['cms_version']) ? ' → ' . htmlspecialchars($latestVersion) : '' ?>
+                    </span>
+                <?php endif; ?>
                 <?php
                     $updateBits = [];
                     if ($check && !empty($check['wp_core_latest'])) { $updateBits[] = 'Core'; }
@@ -82,6 +87,9 @@ require __DIR__ . '/includes/layout_top.php';
                     <div class="text-emerald-600 mt-1">আপ টু ডেট</div>
                 <?php elseif ($check && $check['cms_detected'] === 'WordPress'): ?>
                     <div class="text-amber-500 mt-1">mu-plugin বাকি</div>
+                <?php endif; ?>
+                <?php if ($check): $sec = security_summary($check); ?>
+                    <div class="mt-1 <?= $sec['level'] === 'red' ? 'text-red-600 font-medium' : ($sec['level'] === 'yellow' ? 'text-amber-600' : 'text-emerald-600') ?>">🛡 <?= htmlspecialchars($sec['label']) ?></div>
                 <?php endif; ?>
             </div>
             <div class="mt-3 flex items-center gap-4 text-sm">
@@ -133,9 +141,14 @@ require __DIR__ . '/includes/layout_top.php';
                     <div class="text-slate-700"><?= htmlspecialchars($site['server_name']) ?></div>
                     <div class="text-sm text-slate-400"><?= htmlspecialchars($site['provider']) ?></div>
                 </td>
-                <td class="px-2 py-3">
+                <td class="px-2 py-3 text-sm">
                     <?= htmlspecialchars($check['cms_detected'] ?? '-') ?>
-                    <?= $check && $check['cms_version'] ? ' v' . htmlspecialchars($check['cms_version']) : '' ?>
+                    <?php $latestVersion = $check ? cms_latest_version($check) : null; ?>
+                    <?php if ($check && $check['cms_version']): ?>
+                        <div class="<?= ($latestVersion && $latestVersion !== $check['cms_version']) ? 'text-amber-600 font-medium' : 'text-emerald-600' ?>">
+                            <?= htmlspecialchars($check['cms_version']) ?><?= ($latestVersion && $latestVersion !== $check['cms_version']) ? ' → ' . htmlspecialchars($latestVersion) : '' ?>
+                        </div>
+                    <?php endif; ?>
                 </td>
                 <td class="px-2 py-3">
                     <?php
@@ -160,6 +173,9 @@ require __DIR__ . '/includes/layout_top.php';
                         <span class="text-amber-500 text-sm" title="mu-plugin এখনো বসানো হয়নি">mu-plugin বাকি</span>
                     <?php else: ?>
                         <span class="text-slate-300 text-sm">-</span>
+                    <?php endif; ?>
+                    <?php if ($check): $sec = security_summary($check); ?>
+                        <div class="text-sm mt-0.5 <?= $sec['level'] === 'red' ? 'text-red-600 font-medium' : ($sec['level'] === 'yellow' ? 'text-amber-600' : 'text-emerald-600') ?>">🛡 <?= htmlspecialchars($sec['label']) ?></div>
                     <?php endif; ?>
                 </td>
                 <td class="px-2 py-3 hidden sm:table-cell"><?= $check ? htmlspecialchars((string)$check['http_status']) : '-' ?></td>
