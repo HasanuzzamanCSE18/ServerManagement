@@ -4,7 +4,7 @@
  * Description: Reports WordPress core/plugin/theme version and update status to a
  *              central Server Management dashboard, over a secret-key-protected
  *              REST endpoint. Read-only — makes no changes to this site.
- * Version: 1.1
+ * Version: 1.2
  *
  * INSTALL:
  * 1. Replace SM_MONITOR_SECRET below with the API key shown for this site in the
@@ -13,10 +13,15 @@
  *    (create the mu-plugins folder if it does not exist yet — WordPress loads
  *    everything inside it automatically, no activation needed.)
  *
- * v1.1 adds a core-file integrity check (compares wp-admin/wp-includes
+ * v1.1 added a core-file integrity check (compares wp-admin/wp-includes
  * against WordPress.org's official checksums, and flags any extra file in
  * those folders that isn't part of core) — a common way to spot a hacked
- * site. Re-upload this file over the old one on sites already using v1.0.
+ * site.
+ * v1.2 moved that check off the live REST request and onto WP-Cron: on
+ * shared hosting, hashing every core file inline made the dashboard's
+ * status poll itself time out. Now it runs in the background twice a day
+ * and the REST endpoint just reads whatever was last cached, instantly.
+ * Re-upload this file over the old one on sites already using v1.0/v1.1.
  */
 
 if (!defined('ABSPATH')) {
@@ -33,6 +38,13 @@ add_action('rest_api_init', function () {
     ]);
 });
 
+add_action('sm_monitor_cron_integrity_check', 'sm_monitor_run_integrity_check');
+add_action('sm_monitor_cron_integrity_check_once', 'sm_monitor_run_integrity_check');
+
+if (!wp_next_scheduled('sm_monitor_cron_integrity_check')) {
+    wp_schedule_event(time(), 'twicedaily', 'sm_monitor_cron_integrity_check');
+}
+
 function sm_monitor_auth(WP_REST_Request $request)
 {
     $key = $request->get_header('x-sm-key');
@@ -40,20 +52,20 @@ function sm_monitor_auth(WP_REST_Request $request)
 }
 
 /**
- * Compare wp-admin/wp-includes against WordPress.org's official per-version
- * checksums. Flags core files that were modified and extra files sitting in
- * those folders that core never shipped (the classic sign of a planted
+ * Runs only on WP-Cron (never inline during a REST request), since hashing
+ * every core file can take long enough on shared hosting to time out a live
+ * request. Compares wp-admin/wp-includes against WordPress.org's official
+ * per-version checksums; flags modified core files and extra files sitting
+ * in those folders that core never shipped (the classic sign of a planted
  * backdoor/shell). wp-content is never touched — plugins/themes/uploads are
- * the site owner's own content, not "core". Cached for 12 hours so this
- * doesn't re-walk the filesystem on every poll.
+ * the site owner's own content, not "core".
  */
-function sm_monitor_core_integrity(string $coreVersion): ?array
+function sm_monitor_run_integrity_check(): void
 {
+    @set_time_limit(180);
+
+    $coreVersion = get_bloginfo('version');
     $cacheKey = 'sm_monitor_integrity_' . md5($coreVersion);
-    $cached = get_transient($cacheKey);
-    if ($cached !== false) {
-        return $cached;
-    }
 
     $locale = get_locale() ?: 'en_US';
     $checksums = sm_monitor_fetch_checksums($coreVersion, $locale);
@@ -61,7 +73,7 @@ function sm_monitor_core_integrity(string $coreVersion): ?array
         $checksums = sm_monitor_fetch_checksums($coreVersion, 'en_US');
     }
     if (!$checksums) {
-        return null;
+        return;
     }
 
     $modified = [];
@@ -111,9 +123,29 @@ function sm_monitor_core_integrity(string $coreVersion): ?array
         'unexpected' => array_slice($unexpected, 0, 20),
     ];
 
-    set_transient($cacheKey, $result, 12 * HOUR_IN_SECONDS);
+    // Cached well past the twicedaily cron interval, so a slow/failed cron
+    // run never wipes out the last known-good result.
+    set_transient($cacheKey, $result, 2 * DAY_IN_SECONDS);
+}
 
-    return $result;
+/**
+ * Instant, read-only lookup for the REST response. Never computes anything
+ * itself -- if nothing has been cached yet, it nudges a one-off background
+ * run via WP-Cron and returns null immediately, so this request stays fast.
+ */
+function sm_monitor_get_cached_integrity(string $coreVersion): ?array
+{
+    $cacheKey = 'sm_monitor_integrity_' . md5($coreVersion);
+    $cached = get_transient($cacheKey);
+    if ($cached !== false) {
+        return $cached;
+    }
+
+    if (!wp_next_scheduled('sm_monitor_cron_integrity_check_once')) {
+        wp_schedule_single_event(time(), 'sm_monitor_cron_integrity_check_once');
+    }
+
+    return null;
 }
 
 function sm_monitor_fetch_checksums(string $version, string $locale): ?array
@@ -129,12 +161,13 @@ function sm_monitor_fetch_checksums(string $version, string $locale): ?array
 
 function sm_monitor_status()
 {
-    if (!function_exists('get_plugins')) {
-        require_once ABSPATH . 'wp-admin/includes/plugin.php';
-    }
-    if (!function_exists('wp_update_plugins')) {
-        require_once ABSPATH . 'wp-admin/includes/update.php';
-    }
+    // require_once is cheap and idempotent -- always load both explicitly
+    // rather than gating on function_exists() of one function from each
+    // file, which can skip a load (and leave e.g. get_core_updates()
+    // undefined) if some other code already defined a different function
+    // from the same file earlier in the request.
+    require_once ABSPATH . 'wp-admin/includes/plugin.php';
+    require_once ABSPATH . 'wp-admin/includes/update.php';
 
     wp_version_check();
     wp_update_plugins();
@@ -182,7 +215,7 @@ function sm_monitor_status()
         'php_version' => PHP_VERSION,
         'plugins' => $plugins,
         'themes' => $themes,
-        'core_integrity' => sm_monitor_core_integrity(get_bloginfo('version')),
+        'core_integrity' => sm_monitor_get_cached_integrity(get_bloginfo('version')),
         'generated_at' => current_time('mysql'),
     ];
 }
