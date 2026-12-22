@@ -2,57 +2,101 @@
 
 require_once __DIR__ . '/includes/auth.php';
 require_login();
+require_once __DIR__ . '/includes/functions.php';
 
 $db = get_db();
 $error = null;
+$discoverResult = null; // ['server_id' => int, 'domains' => [...], 'error' => ?string]
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
 
-    if ($action === 'add') {
+    if ($action === 'add_server') {
         $name = trim($_POST['name'] ?? '');
-        $url = trim($_POST['url'] ?? '');
         $provider = trim($_POST['provider'] ?? '');
-        $cms = trim($_POST['cms'] ?? 'unknown');
-        $notes = trim($_POST['notes'] ?? '');
+        $cpanelHost = trim($_POST['cpanel_host'] ?? '');
+        $cpanelUsername = trim($_POST['cpanel_username'] ?? '');
+        $cpanelToken = trim($_POST['cpanel_api_token'] ?? '');
 
-        if ($name === '' || $url === '') {
-            $error = 'নাম এবং URL আবশ্যক।';
+        if ($name === '') {
+            $error = 'সার্ভারের নাম আবশ্যক।';
         } else {
-            if (!preg_match('~^https?://~i', $url)) {
-                $url = 'https://' . $url;
-            }
-            $apiKey = $cms === 'WordPress' ? bin2hex(random_bytes(20)) : null;
-            $stmt = $db->prepare('INSERT INTO sites (name, url, provider, cms, api_key, notes) VALUES (?, ?, ?, ?, ?, ?)');
-            $stmt->execute([$name, $url, $provider, $cms, $apiKey, $notes]);
+            $db->prepare('INSERT INTO servers (name, provider, cpanel_host, cpanel_username, cpanel_api_token) VALUES (?, ?, ?, ?, ?)')
+                ->execute([$name, $provider, $cpanelHost ?: null, $cpanelUsername ?: null, $cpanelToken ?: null]);
             header('Location: sites.php');
             exit;
         }
-    } elseif ($action === 'set_renewal') {
+    } elseif ($action === 'edit_server') {
         $id = (int) ($_POST['id'] ?? 0);
-        $renewalDate = trim($_POST['hosting_renewal_date'] ?? '');
-        $db->prepare('UPDATE sites SET hosting_renewal_date = ? WHERE id = ?')->execute([$renewalDate !== '' ? $renewalDate : null, $id]);
-        header('Location: sites.php');
-        exit;
-    } elseif ($action === 'set_cpanel') {
-        $id = (int) ($_POST['id'] ?? 0);
+        $name = trim($_POST['name'] ?? '');
+        $provider = trim($_POST['provider'] ?? '');
         $cpanelHost = trim($_POST['cpanel_host'] ?? '');
         $cpanelUsername = trim($_POST['cpanel_username'] ?? '');
         $cpanelToken = trim($_POST['cpanel_api_token'] ?? '');
 
         if ($cpanelToken !== '') {
-            $db->prepare('UPDATE sites SET cpanel_host = ?, cpanel_username = ?, cpanel_api_token = ? WHERE id = ?')
-                ->execute([$cpanelHost ?: null, $cpanelUsername ?: null, $cpanelToken, $id]);
+            $db->prepare('UPDATE servers SET name = ?, provider = ?, cpanel_host = ?, cpanel_username = ?, cpanel_api_token = ? WHERE id = ?')
+                ->execute([$name, $provider, $cpanelHost ?: null, $cpanelUsername ?: null, $cpanelToken, $id]);
         } else {
-            // Token left blank on purpose = keep the one already stored, only update host/username.
-            $db->prepare('UPDATE sites SET cpanel_host = ?, cpanel_username = ? WHERE id = ?')
-                ->execute([$cpanelHost ?: null, $cpanelUsername ?: null, $id]);
+            $db->prepare('UPDATE servers SET name = ?, provider = ?, cpanel_host = ?, cpanel_username = ? WHERE id = ?')
+                ->execute([$name, $provider, $cpanelHost ?: null, $cpanelUsername ?: null, $id]);
         }
         header('Location: sites.php');
         exit;
-    } elseif ($action === 'clear_cpanel') {
+    } elseif ($action === 'delete_server') {
         $id = (int) ($_POST['id'] ?? 0);
-        $db->prepare('UPDATE sites SET cpanel_host = NULL, cpanel_username = NULL, cpanel_api_token = NULL WHERE id = ?')->execute([$id]);
+        $db->prepare('DELETE FROM servers WHERE id = ?')->execute([$id]);
+        header('Location: sites.php');
+        exit;
+    } elseif ($action === 'discover_domains') {
+        $serverId = (int) ($_POST['server_id'] ?? 0);
+        $stmt = $db->prepare('SELECT * FROM servers WHERE id = ?');
+        $stmt->execute([$serverId]);
+        $server = $stmt->fetch();
+
+        if ($server && $server['cpanel_host'] && $server['cpanel_username'] && $server['cpanel_api_token']) {
+            $result = cpanel_list_domains($server['cpanel_host'], $server['cpanel_username'], $server['cpanel_api_token']);
+            $discoverResult = ['server_id' => $serverId, 'domains' => $result['domains'], 'error' => $result['error']];
+        } else {
+            $discoverResult = ['server_id' => $serverId, 'domains' => [], 'error' => 'এই সার্ভারে cPanel হোস্ট/ইউজারনেম/API token সেট করা নেই।'];
+        }
+        // No redirect: render the page now so the discovered list shows under this server.
+    } elseif ($action === 'add_site') {
+        $serverId = (int) ($_POST['server_id'] ?? 0);
+        $domain = trim($_POST['domain'] ?? '');
+        $name = trim($_POST['name'] ?? '') ?: $domain;
+        $cms = trim($_POST['cms'] ?? 'unknown');
+
+        $checkStmt = $db->prepare('SELECT 1 FROM servers WHERE id = ?');
+        $checkStmt->execute([$serverId]);
+
+        if ($domain === '' || !$checkStmt->fetch()) {
+            $error = 'ডোমেইন ও বৈধ সার্ভার আবশ্যক — সাইট শুধু কোনো একটা সার্ভারের অধীনেই যোগ করা যাবে।';
+        } else {
+            $url = preg_match('~^https?://~i', $domain) ? $domain : 'https://' . $domain;
+            $apiKey = $cms === 'WordPress' ? bin2hex(random_bytes(20)) : null;
+            $db->prepare('INSERT INTO sites (server_id, name, url, cms, api_key) VALUES (?, ?, ?, ?, ?)')
+                ->execute([$serverId, $name, $url, $cms, $apiKey]);
+            header('Location: sites.php');
+            exit;
+        }
+    } elseif ($action === 'set_cms') {
+        $id = (int) ($_POST['id'] ?? 0);
+        $cms = trim($_POST['cms'] ?? 'unknown');
+        $stmt = $db->prepare('SELECT api_key FROM sites WHERE id = ?');
+        $stmt->execute([$id]);
+        $existing = $stmt->fetch();
+        $apiKey = $existing['api_key'] ?? null;
+        if ($cms === 'WordPress' && !$apiKey) {
+            $apiKey = bin2hex(random_bytes(20));
+        }
+        $db->prepare('UPDATE sites SET cms = ?, api_key = ? WHERE id = ?')->execute([$cms, $apiKey, $id]);
+        header('Location: sites.php');
+        exit;
+    } elseif ($action === 'set_renewal') {
+        $id = (int) ($_POST['id'] ?? 0);
+        $renewalDate = trim($_POST['hosting_renewal_date'] ?? '');
+        $db->prepare('UPDATE sites SET hosting_renewal_date = ? WHERE id = ?')->execute([$renewalDate !== '' ? $renewalDate : null, $id]);
         header('Location: sites.php');
         exit;
     } elseif ($action === 'regenerate_key') {
@@ -66,7 +110,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $db->prepare('UPDATE sites SET is_active = NOT is_active WHERE id = ?')->execute([$id]);
         header('Location: sites.php');
         exit;
-    } elseif ($action === 'delete') {
+    } elseif ($action === 'delete_site') {
         $id = (int) ($_POST['id'] ?? 0);
         $db->prepare('DELETE FROM sites WHERE id = ?')->execute([$id]);
         header('Location: sites.php');
@@ -74,159 +118,306 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$sites = $db->query('SELECT * FROM sites ORDER BY name ASC')->fetchAll();
+$servers = $db->query('SELECT * FROM servers ORDER BY name ASC')->fetchAll();
+$allSites = $db->query('SELECT * FROM sites ORDER BY name ASC')->fetchAll();
+$sitesByServer = [];
+foreach ($allSites as $s) {
+    $sitesByServer[$s['server_id']][] = $s;
+}
 
 require __DIR__ . '/includes/layout_top.php';
 ?>
 
-<div class="grid md:grid-cols-3 gap-6">
-    <div class="md:col-span-1">
-        <div class="bg-white rounded-lg shadow p-5">
-            <h2 class="font-semibold text-lg mb-4">নতুন সাইট যোগ করুন</h2>
-            <?php if ($error): ?>
-                <div class="bg-red-50 text-red-600 text-sm p-2 rounded mb-3"><?= htmlspecialchars($error) ?></div>
-            <?php endif; ?>
-            <form method="post" class="space-y-3">
-                <input type="hidden" name="action" value="add">
-                <div>
-                    <label class="block text-xs text-gray-500 mb-1">সাইটের নাম</label>
-                    <input name="name" required class="w-full border rounded px-3 py-2 text-sm" placeholder="যেমনঃ My Blog">
-                </div>
-                <div>
-                    <label class="block text-xs text-gray-500 mb-1">URL</label>
-                    <input name="url" required class="w-full border rounded px-3 py-2 text-sm" placeholder="https://example.com">
-                </div>
-                <div>
-                    <label class="block text-xs text-gray-500 mb-1">হোস্টিং প্রোভাইডার</label>
-                    <select name="provider" class="w-full border rounded px-3 py-2 text-sm">
-                        <option value="Hostnin">Hostnin</option>
-                        <option value="HexaZN">HexaZN</option>
-                        <option value="HostGator">HostGator</option>
-                        <option value="Other">Other</option>
-                    </select>
-                </div>
-                <div>
-                    <label class="block text-xs text-gray-500 mb-1">এই সাইট কী দিয়ে বানানো</label>
-                    <select name="cms" class="w-full border rounded px-3 py-2 text-sm">
-                        <option value="WordPress">WordPress</option>
-                        <option value="Magento">Magento</option>
-                        <option value="unknown">অন্য কিছু / জানা নেই (অটো-ডিটেক্ট হবে)</option>
-                    </select>
-                    <p class="text-xs text-gray-400 mt-1">WordPress বাছলে একটা API key তৈরি হবে — নিচে সেটা দিয়ে mu-plugin বসাতে হবে।</p>
-                </div>
-                <div class="bg-slate-50 border rounded p-3 text-xs text-gray-600 leading-relaxed">
-                    <p class="font-semibold mb-1">WordPress সাইটের জন্য একবার করণীয়:</p>
-                    <ol class="list-decimal list-inside space-y-1">
-                        <li><a href="wp-agent/sm-monitor.txt" download="sm-monitor.php" class="text-sky-600 underline">sm-monitor.php ডাউনলোড করুন</a></li>
-                        <li>ফাইলের ভেতরে <code>SM_MONITOR_SECRET</code>-এর জায়গায় এই সাইটের API key বসান</li>
-                        <li>ফাইলটি <code>wp-content/mu-plugins/</code> ফোল্ডারে আপলোড করুন (ফোল্ডার না থাকলে বানিয়ে নিন)</li>
-                    </ol>
-                </div>
-                <div class="bg-slate-50 border rounded p-3 text-xs text-gray-600 leading-relaxed">
-                    <p class="font-semibold mb-1">PHP ভার্সন চেক করতে চাইলে (ঐচ্ছিক):</p>
-                    <p>সাইট যোগ করার পর টেবিলে "cPanel (PHP চেক)" কলামে hostname, cPanel ইউজারনেম আর একটা API token দিন। টোকেন cPanel-এর <strong>Security → Manage API Tokens</strong> থেকে বানান, এবং শুধু <strong>LangPHP / MultiPHP Manager</strong> স্কোপে সীমাবদ্ধ রাখুন — পুরো একাউন্ট access দেওয়ার দরকার নেই।</p>
-                </div>
-                <div>
-                    <label class="block text-xs text-gray-500 mb-1">নোট (ঐচ্ছিক)</label>
-                    <textarea name="notes" class="w-full border rounded px-3 py-2 text-sm" rows="2"></textarea>
-                </div>
-                <button class="w-full bg-sky-600 text-white rounded py-2 text-sm font-medium hover:bg-sky-700">যোগ করুন</button>
-            </form>
-        </div>
+<div class="flex items-center justify-between mb-6">
+    <div>
+        <h1 class="text-2xl font-bold text-slate-900">সার্ভার ও সাইট</h1>
+        <p class="text-sm text-slate-500 mt-0.5">প্রতিটা সাইট একটা সার্ভারের (cPanel হোস্টিং অ্যাকাউন্ট) অধীনে থাকে — ডোমেইন অটো-ডিসকভার বা ম্যানুয়ালি যোগ করুন।</p>
     </div>
+</div>
 
-    <div class="md:col-span-2">
-        <div class="bg-white rounded-lg shadow overflow-hidden">
-            <table class="w-full text-sm text-left">
-                <thead class="bg-slate-100 text-slate-600 uppercase text-xs">
-                    <tr>
-                        <th class="px-4 py-3">নাম</th>
-                        <th class="px-4 py-3">প্রোভাইডার</th>
-                        <th class="px-4 py-3">CMS / API Key</th>
-                        <th class="px-4 py-3">হোস্টিং রিনিউয়াল</th>
-                        <th class="px-4 py-3">cPanel (PHP চেক)</th>
-                        <th class="px-4 py-3">স্ট্যাটাস</th>
-                        <th class="px-4 py-3">অ্যাকশন</th>
-                    </tr>
-                </thead>
-                <tbody class="divide-y">
-                <?php foreach ($sites as $site): ?>
-                    <tr class="hover:bg-slate-50">
-                        <td class="px-4 py-3 font-medium">
-                            <?= htmlspecialchars($site['name']) ?>
-                            <div class="text-xs text-gray-400"><?= htmlspecialchars($site['url']) ?></div>
-                        </td>
-                        <td class="px-4 py-3"><?= htmlspecialchars($site['provider']) ?></td>
-                        <td class="px-4 py-3">
-                            <?= htmlspecialchars($site['cms']) ?>
-                            <?php if ($site['cms'] === 'WordPress'): ?>
-                                <?php if ($site['api_key']): ?>
-                                    <div class="mt-1 flex items-center gap-1">
-                                        <input type="text" readonly value="<?= htmlspecialchars($site['api_key']) ?>" class="text-xs font-mono border rounded px-2 py-1 w-40" onclick="this.select()">
-                                        <button type="button" onclick="navigator.clipboard.writeText('<?= htmlspecialchars($site['api_key']) ?>')" class="text-xs text-sky-600 hover:underline">কপি</button>
-                                    </div>
-                                    <form method="post" class="inline" onsubmit="return confirm('নতুন key তৈরি হলে পুরোনো mu-plugin কাজ করবে না, সেটাও আপডেট করতে হবে। নিশ্চিত?');">
-                                        <input type="hidden" name="action" value="regenerate_key">
-                                        <input type="hidden" name="id" value="<?= $site['id'] ?>">
-                                        <button class="text-xs text-amber-600 hover:underline mt-1">নতুন key বানান</button>
+<?php if ($error): ?>
+    <div class="bg-red-50 text-red-600 text-sm p-3 rounded-lg mb-5 border border-red-100"><?= htmlspecialchars($error) ?></div>
+<?php endif; ?>
+
+<details class="mb-6 bg-white rounded-xl shadow-sm border border-slate-200">
+    <summary class="px-5 py-4 font-medium text-slate-800 cursor-pointer select-none">+ নতুন সার্ভার (হোস্টিং অ্যাকাউন্ট) যোগ করুন</summary>
+    <form method="post" class="px-5 pb-5 grid md:grid-cols-5 gap-3">
+        <input type="hidden" name="action" value="add_server">
+        <div>
+            <label class="block text-sm text-slate-500 mb-1">সার্ভারের নাম</label>
+            <input name="name" required placeholder="যেমনঃ My HostGator Account" class="w-full border rounded-lg px-3 py-2 text-sm">
+        </div>
+        <div>
+            <label class="block text-sm text-slate-500 mb-1">প্রোভাইডার</label>
+            <select name="provider" class="w-full border rounded-lg px-3 py-2 text-sm">
+                <option value="Hostnin">Hostnin</option>
+                <option value="HexaZN">HexaZN</option>
+                <option value="HostGator">HostGator</option>
+                <option value="Other">Other</option>
+            </select>
+        </div>
+        <div>
+            <label class="block text-sm text-slate-500 mb-1">cPanel হোস্ট</label>
+            <input name="cpanel_host" placeholder="gatorNNN.hostgator.com" class="w-full border rounded-lg px-3 py-2 text-sm">
+        </div>
+        <div>
+            <label class="block text-sm text-slate-500 mb-1">cPanel ইউজারনেম</label>
+            <input name="cpanel_username" class="w-full border rounded-lg px-3 py-2 text-sm">
+        </div>
+        <div>
+            <label class="block text-sm text-slate-500 mb-1">API token</label>
+            <input type="password" name="cpanel_api_token" autocomplete="new-password" class="w-full border rounded-lg px-3 py-2 text-sm">
+        </div>
+        <div class="md:col-span-5">
+            <p class="text-sm text-slate-400 mb-2">cPanel → Security → Manage API Tokens থেকে একটা token বানান, এবং শুধু DomainInfo + LangPHP স্কোপে সীমাবদ্ধ রাখুন। হোস্ট/ইউজারনেম/token খালি রেখেও সার্ভার বানানো যায় — পরে ডোমেইন ম্যানুয়ালি যোগ করতে পারবেন, শুধু অটো-ডিসকভারি আর PHP ভার্সন চেক কাজ করবে না।</p>
+            <button class="bg-indigo-600 text-white rounded-lg px-4 py-2 text-sm font-medium hover:bg-indigo-700">সার্ভার যোগ করুন</button>
+        </div>
+    </form>
+</details>
+
+<div class="space-y-6">
+<?php foreach ($servers as $server): ?>
+    <?php $serverSites = $sitesByServer[$server['id']] ?? []; ?>
+    <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+        <div class="px-5 py-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/60">
+            <div>
+                <div class="flex items-center flex-wrap gap-2">
+                    <span class="font-semibold text-slate-900"><?= htmlspecialchars($server['name']) ?></span>
+                    <span class="text-sm bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded-full"><?= htmlspecialchars($server['provider']) ?></span>
+                    <?php if ($server['cpanel_api_token']): ?>
+                        <span class="text-sm bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded-full">cPanel কানেক্টেড</span>
+                    <?php else: ?>
+                        <span class="text-sm bg-amber-50 text-amber-700 px-2 py-0.5 rounded-full">cPanel কনফিগার করা নেই</span>
+                    <?php endif; ?>
+                </div>
+                <div class="text-sm text-slate-400 mt-0.5"><?= htmlspecialchars($server['cpanel_host'] ?: 'হোস্ট সেট করা নেই') ?> · <?= count($serverSites) ?>টা সাইট</div>
+            </div>
+            <div class="flex items-center gap-2">
+                <form method="post">
+                    <input type="hidden" name="action" value="discover_domains">
+                    <input type="hidden" name="server_id" value="<?= $server['id'] ?>">
+                    <button class="text-sm bg-indigo-600 text-white px-3 py-1.5 rounded-lg hover:bg-indigo-700">ডোমেইন খুঁজুন (cPanel)</button>
+                </form>
+                <details class="relative">
+                    <summary class="list-none text-sm text-slate-500 hover:text-slate-800 cursor-pointer px-2 py-1.5 border rounded-lg select-none">এডিট</summary>
+                    <form method="post" class="absolute right-0 mt-1 z-10 w-72 bg-white border border-slate-200 rounded-lg shadow-lg p-4 space-y-2">
+                        <input type="hidden" name="action" value="edit_server">
+                        <input type="hidden" name="id" value="<?= $server['id'] ?>">
+                        <input name="name" value="<?= htmlspecialchars($server['name']) ?>" class="w-full border rounded px-2 py-1.5 text-sm">
+                        <select name="provider" class="w-full border rounded px-2 py-1.5 text-sm">
+                            <?php foreach (['Hostnin', 'HexaZN', 'HostGator', 'Other'] as $p): ?>
+                                <option value="<?= $p ?>" <?= $server['provider'] === $p ? 'selected' : '' ?>><?= $p ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <input name="cpanel_host" value="<?= htmlspecialchars($server['cpanel_host'] ?? '') ?>" placeholder="cPanel হোস্ট" class="w-full border rounded px-2 py-1.5 text-sm">
+                        <input name="cpanel_username" value="<?= htmlspecialchars($server['cpanel_username'] ?? '') ?>" placeholder="cPanel ইউজারনেম" class="w-full border rounded px-2 py-1.5 text-sm">
+                        <input type="password" name="cpanel_api_token" placeholder="<?= $server['cpanel_api_token'] ? 'নতুন token (খালি রাখলে আগেরটাই থাকবে)' : 'API token' ?>" autocomplete="new-password" class="w-full border rounded px-2 py-1.5 text-sm">
+                        <button class="w-full bg-indigo-600 text-white rounded px-2 py-1.5 text-sm hover:bg-indigo-700">সেভ করুন</button>
+                    </form>
+                </details>
+                <form method="post" onsubmit="return confirm('এই সার্ভার মুছে ফেললে এর অধীনের <?= count($serverSites) ?>টা সাইট ও তাদের সব চেক-হিস্ট্রিও মুছে যাবে। নিশ্চিত?');">
+                    <input type="hidden" name="action" value="delete_server">
+                    <input type="hidden" name="id" value="<?= $server['id'] ?>">
+                    <button class="text-sm text-red-500 hover:underline px-2 py-1.5">মুছুন</button>
+                </form>
+            </div>
+        </div>
+
+        <?php if ($discoverResult && $discoverResult['server_id'] === (int) $server['id']): ?>
+            <div class="px-5 py-4 bg-indigo-50/50 border-b border-indigo-100">
+                <?php if ($discoverResult['error']): ?>
+                    <div class="text-sm text-red-600"><?= htmlspecialchars($discoverResult['error']) ?></div>
+                <?php elseif (empty($discoverResult['domains'])): ?>
+                    <div class="text-sm text-slate-500">এই অ্যাকাউন্টে কোনো ডোমেইন পাওয়া যায়নি।</div>
+                <?php else: ?>
+                    <div class="text-sm text-slate-500 mb-2">cPanel থেকে পাওয়া ডোমেইন — যেগুলো মনিটর করতে চান, "যোগ করুন" চাপুন:</div>
+                    <div class="space-y-1">
+                        <?php foreach ($discoverResult['domains'] as $d): ?>
+                            <?php $already = in_array(strtolower($d['domain']), array_map(fn($s) => strtolower(parse_url($s['url'], PHP_URL_HOST) ?: ''), $serverSites), true); ?>
+                            <div class="flex items-center justify-between bg-white rounded-lg px-3 py-2 border border-slate-100 text-sm">
+                                <span><?= htmlspecialchars($d['domain']) ?> <span class="text-sm text-slate-400">(<?= htmlspecialchars($d['type']) ?>)</span></span>
+                                <?php if ($already): ?>
+                                    <span class="text-sm text-emerald-600">যোগ করা আছে</span>
+                                <?php else: ?>
+                                    <form method="post">
+                                        <input type="hidden" name="action" value="add_site">
+                                        <input type="hidden" name="server_id" value="<?= $server['id'] ?>">
+                                        <input type="hidden" name="domain" value="<?= htmlspecialchars($d['domain']) ?>">
+                                        <input type="hidden" name="name" value="<?= htmlspecialchars($d['domain']) ?>">
+                                        <button class="text-sm text-indigo-600 hover:underline">যোগ করুন</button>
                                     </form>
                                 <?php endif; ?>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                <?php endif; ?>
+            </div>
+        <?php endif; ?>
+
+        <details class="border-b border-slate-100">
+            <summary class="px-5 py-2.5 text-sm text-slate-500 hover:text-slate-800 cursor-pointer select-none">+ ম্যানুয়ালি ডোমেইন যোগ করুন (API ছাড়াই)</summary>
+            <form method="post" class="px-5 pb-4 flex flex-wrap items-end gap-2">
+                <input type="hidden" name="action" value="add_site">
+                <input type="hidden" name="server_id" value="<?= $server['id'] ?>">
+                <div>
+                    <label class="block text-sm text-slate-500 mb-1">ডোমেইন</label>
+                    <input name="domain" required placeholder="example.com" class="border rounded-lg px-3 py-2 text-sm">
+                </div>
+                <div>
+                    <label class="block text-sm text-slate-500 mb-1">নাম (ঐচ্ছিক)</label>
+                    <input name="name" placeholder="সাইটের নাম" class="border rounded-lg px-3 py-2 text-sm">
+                </div>
+                <div>
+                    <label class="block text-sm text-slate-500 mb-1">CMS</label>
+                    <select name="cms" class="border rounded-lg px-3 py-2 text-sm">
+                        <option value="unknown">অটো-ডিটেক্ট</option>
+                        <option value="WordPress">WordPress</option>
+                        <option value="Magento">Magento</option>
+                    </select>
+                </div>
+                <button class="bg-slate-800 text-white rounded-lg px-4 py-2 text-sm hover:bg-slate-900">যোগ করুন</button>
+            </form>
+        </details>
+
+        <div class="sm:hidden space-y-3">
+            <?php foreach ($serverSites as $site): ?>
+                <div class="border border-slate-200 rounded-lg p-3">
+                    <div class="flex items-start justify-between gap-2">
+                        <div>
+                            <div class="font-medium text-slate-800"><?= htmlspecialchars($site['name']) ?></div>
+                            <div class="text-sm text-slate-400"><?= htmlspecialchars($site['url']) ?></div>
+                        </div>
+                        <div class="text-sm shrink-0"><?= $site['is_active'] ? '<span class="text-emerald-600">সক্রিয়</span>' : '<span class="text-slate-400">বন্ধ</span>' ?></div>
+                    </div>
+                    <form method="post" class="flex items-center gap-1 mt-2">
+                        <input type="hidden" name="action" value="set_cms">
+                        <input type="hidden" name="id" value="<?= $site['id'] ?>">
+                        <select name="cms" onchange="this.form.submit()" class="text-sm border rounded px-1.5 py-1">
+                            <?php foreach (['unknown' => 'অটো-ডিটেক্ট', 'WordPress' => 'WordPress', 'Magento' => 'Magento'] as $val => $label): ?>
+                                <option value="<?= $val ?>" <?= $site['cms'] === $val ? 'selected' : '' ?>><?= $label ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </form>
+                    <?php if ($site['cms'] === 'WordPress' && $site['api_key']): ?>
+                        <div class="flex items-center gap-1 flex-wrap mt-1">
+                            <input type="text" readonly value="<?= htmlspecialchars($site['api_key']) ?>" class="text-sm font-mono border rounded px-2 py-1 w-full" onclick="this.select()">
+                            <button type="button" onclick="navigator.clipboard.writeText('<?= htmlspecialchars($site['api_key']) ?>')" class="text-sm text-indigo-600 hover:underline">কপি</button>
+                        </div>
+                        <form method="post" class="inline" onsubmit="return confirm('নতুন key তৈরি হলে পুরোনো mu-plugin কাজ করবে না। নিশ্চিত?');">
+                            <input type="hidden" name="action" value="regenerate_key">
+                            <input type="hidden" name="id" value="<?= $site['id'] ?>">
+                            <button class="text-sm text-amber-600 hover:underline mt-1">নতুন key বানান</button>
+                        </form>
+                    <?php endif; ?>
+                    <form method="post" class="flex items-center gap-1 mt-2">
+                        <input type="hidden" name="action" value="set_renewal">
+                        <input type="hidden" name="id" value="<?= $site['id'] ?>">
+                        <input type="date" name="hosting_renewal_date" value="<?= htmlspecialchars($site['hosting_renewal_date'] ?? '') ?>" class="text-sm border rounded px-2 py-1">
+                        <button class="text-sm text-indigo-600 hover:underline">সেভ</button>
+                    </form>
+                    <div class="flex items-center gap-4 text-sm mt-2">
+                        <a href="site_detail.php?id=<?= $site['id'] ?>" class="text-indigo-600 hover:underline">বিস্তারিত</a>
+                        <form method="post" class="inline">
+                            <input type="hidden" name="action" value="toggle">
+                            <input type="hidden" name="id" value="<?= $site['id'] ?>">
+                            <button class="text-slate-500 hover:underline"><?= $site['is_active'] ? 'বন্ধ করুন' : 'চালু করুন' ?></button>
+                        </form>
+                        <form method="post" class="inline" onsubmit="return confirm('সাইটটি মুছে ফেলতে চান?');">
+                            <input type="hidden" name="action" value="delete_site">
+                            <input type="hidden" name="id" value="<?= $site['id'] ?>">
+                            <button class="text-red-500 hover:underline">মুছুন</button>
+                        </form>
+                    </div>
+                </div>
+            <?php endforeach; ?>
+            <?php if (empty($serverSites)): ?>
+                <div class="text-center text-slate-400 text-sm p-5">এই সার্ভারে এখনো কোনো সাইট যোগ করা হয়নি — উপর থেকে "ডোমেইন খুঁজুন" চাপুন বা ম্যানুয়ালি যোগ করুন।</div>
+            <?php endif; ?>
+        </div>
+
+        <div class="hidden sm:block overflow-x-auto">
+            <table class="w-full text-base text-left">
+                <thead class="bg-slate-50 text-slate-500 text-sm uppercase">
+                    <tr>
+                        <th class="px-3 py-2.5">নাম</th>
+                        <th class="px-3 py-2.5">CMS / API Key</th>
+                        <th class="px-3 py-2.5 hidden xl:table-cell">হোস্টিং রিনিউয়াল</th>
+                        <th class="px-3 py-2.5 hidden xl:table-cell">স্ট্যাটাস</th>
+                        <th class="px-3 py-2.5">অ্যাকশন</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                <?php foreach ($serverSites as $site): ?>
+                    <tr class="hover:bg-slate-50">
+                        <td class="px-3 py-3 font-medium text-slate-800 max-w-[220px]">
+                            <?= htmlspecialchars($site['name']) ?>
+                            <div class="text-sm text-slate-400 truncate"><?= htmlspecialchars($site['url']) ?></div>
+                            <div class="text-sm xl:hidden mt-1"><?= $site['is_active'] ? '<span class="text-emerald-600">সক্রিয়</span>' : '<span class="text-slate-400">বন্ধ</span>' ?></div>
+                        </td>
+                        <td class="px-3 py-3">
+                            <form method="post" class="flex items-center gap-1 mb-1">
+                                <input type="hidden" name="action" value="set_cms">
+                                <input type="hidden" name="id" value="<?= $site['id'] ?>">
+                                <select name="cms" onchange="this.form.submit()" class="text-sm border rounded px-1.5 py-1">
+                                    <?php foreach (['unknown' => 'অটো-ডিটেক্ট', 'WordPress' => 'WordPress', 'Magento' => 'Magento'] as $val => $label): ?>
+                                        <option value="<?= $val ?>" <?= $site['cms'] === $val ? 'selected' : '' ?>><?= $label ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </form>
+                            <?php if ($site['cms'] === 'WordPress' && $site['api_key']): ?>
+                                <div class="flex items-center gap-1 flex-wrap">
+                                    <input type="text" readonly value="<?= htmlspecialchars($site['api_key']) ?>" class="text-sm font-mono border rounded px-2 py-1 w-full sm:w-36" onclick="this.select()">
+                                    <button type="button" onclick="navigator.clipboard.writeText('<?= htmlspecialchars($site['api_key']) ?>')" class="text-sm text-indigo-600 hover:underline">কপি</button>
+                                </div>
+                                <form method="post" class="inline" onsubmit="return confirm('নতুন key তৈরি হলে পুরোনো mu-plugin কাজ করবে না। নিশ্চিত?');">
+                                    <input type="hidden" name="action" value="regenerate_key">
+                                    <input type="hidden" name="id" value="<?= $site['id'] ?>">
+                                    <button class="text-sm text-amber-600 hover:underline mt-1">নতুন key বানান</button>
+                                </form>
+                                <div class="text-sm text-slate-400 mt-1">
+                                    <a href="wp-agent/sm-monitor.txt" download="sm-monitor.php" class="text-sky-600 underline">mu-plugin</a> ডাউনলোড করে key বসিয়ে দিন
+                                </div>
                             <?php endif; ?>
                         </td>
-                        <td class="px-4 py-3">
+                        <td class="px-3 py-3 hidden xl:table-cell">
                             <form method="post" class="flex items-center gap-1">
                                 <input type="hidden" name="action" value="set_renewal">
                                 <input type="hidden" name="id" value="<?= $site['id'] ?>">
-                                <input type="date" name="hosting_renewal_date" value="<?= htmlspecialchars($site['hosting_renewal_date'] ?? '') ?>" class="text-xs border rounded px-2 py-1">
-                                <button class="text-xs text-sky-600 hover:underline">সেভ</button>
+                                <input type="date" name="hosting_renewal_date" value="<?= htmlspecialchars($site['hosting_renewal_date'] ?? '') ?>" class="text-sm border rounded px-2 py-1">
+                                <button class="text-sm text-indigo-600 hover:underline">সেভ</button>
                             </form>
                         </td>
-                        <td class="px-4 py-3">
-                            <details>
-                                <summary class="text-xs text-sky-600 cursor-pointer select-none">
-                                    <?= $site['cpanel_api_token'] ? 'কনফিগার করা আছে' : 'সেটআপ করুন' ?>
-                                </summary>
-                                <form method="post" class="mt-2 space-y-1 w-48">
-                                    <input type="hidden" name="action" value="set_cpanel">
-                                    <input type="hidden" name="id" value="<?= $site['id'] ?>">
-                                    <input type="text" name="cpanel_host" value="<?= htmlspecialchars($site['cpanel_host'] ?? '') ?>" placeholder="cpanel হোস্ট (যেমনঃ gatorNNN.hostgator.com)" class="w-full text-xs border rounded px-2 py-1">
-                                    <input type="text" name="cpanel_username" value="<?= htmlspecialchars($site['cpanel_username'] ?? '') ?>" placeholder="cPanel ইউজারনেম" class="w-full text-xs border rounded px-2 py-1">
-                                    <input type="password" name="cpanel_api_token" placeholder="<?= $site['cpanel_api_token'] ? 'নতুন API token (খালি রাখলে আগেরটাই থাকবে)' : 'API token' ?>" class="w-full text-xs border rounded px-2 py-1" autocomplete="new-password">
-                                    <button class="text-xs text-sky-600 hover:underline">সেভ</button>
-                                </form>
-                                <?php if ($site['cpanel_api_token']): ?>
-                                <form method="post" class="mt-1" onsubmit="return confirm('cPanel কানেকশন মুছে ফেলতে চান?');">
-                                    <input type="hidden" name="action" value="clear_cpanel">
-                                    <input type="hidden" name="id" value="<?= $site['id'] ?>">
-                                    <button class="text-xs text-red-500 hover:underline">কানেকশন মুছুন</button>
-                                </form>
-                                <?php endif; ?>
-                            </details>
+                        <td class="px-3 py-3 hidden xl:table-cell">
+                            <?= $site['is_active'] ? '<span class="text-emerald-600">সক্রিয়</span>' : '<span class="text-slate-400">বন্ধ</span>' ?>
                         </td>
-                        <td class="px-4 py-3">
-                            <?= $site['is_active'] ? '<span class="text-emerald-600">সক্রিয়</span>' : '<span class="text-gray-400">বন্ধ</span>' ?>
-                        </td>
-                        <td class="px-4 py-3 space-x-2">
+                        <td class="px-3 py-3 space-x-2 whitespace-nowrap">
+                            <a href="site_detail.php?id=<?= $site['id'] ?>" class="text-indigo-600 hover:underline">বিস্তারিত</a>
                             <form method="post" class="inline">
                                 <input type="hidden" name="action" value="toggle">
                                 <input type="hidden" name="id" value="<?= $site['id'] ?>">
-                                <button class="text-sky-600 hover:underline"><?= $site['is_active'] ? 'বন্ধ করুন' : 'চালু করুন' ?></button>
+                                <button class="text-slate-500 hover:underline"><?= $site['is_active'] ? 'বন্ধ করুন' : 'চালু করুন' ?></button>
                             </form>
                             <form method="post" class="inline" onsubmit="return confirm('সাইটটি মুছে ফেলতে চান?');">
-                                <input type="hidden" name="action" value="delete">
+                                <input type="hidden" name="action" value="delete_site">
                                 <input type="hidden" name="id" value="<?= $site['id'] ?>">
-                                <button class="text-red-600 hover:underline">মুছুন</button>
+                                <button class="text-red-500 hover:underline">মুছুন</button>
                             </form>
                         </td>
                     </tr>
                 <?php endforeach; ?>
-                <?php if (empty($sites)): ?>
-                    <tr><td colspan="7" class="px-4 py-6 text-center text-gray-400">কোনো সাইট নেই।</td></tr>
+                <?php if (empty($serverSites)): ?>
+                    <tr><td colspan="5" class="px-3 py-5 text-center text-slate-400 text-sm">এই সার্ভারে এখনো কোনো সাইট যোগ করা হয়নি — উপর থেকে "ডোমেইন খুঁজুন" চাপুন বা ম্যানুয়ালি যোগ করুন।</td></tr>
                 <?php endif; ?>
                 </tbody>
             </table>
         </div>
     </div>
+<?php endforeach; ?>
+<?php if (empty($servers)): ?>
+    <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-10 text-center text-slate-400 text-sm">
+        এখনো কোনো সার্ভার যোগ করা হয়নি। উপরের ফর্ম থেকে প্রথম সার্ভারটা যোগ করুন।
+    </div>
+<?php endif; ?>
 </div>
 
 <?php require __DIR__ . '/includes/layout_bottom.php'; ?>

@@ -3,7 +3,7 @@
 require_once __DIR__ . '/../includes/functions.php';
 require_once __DIR__ . '/../includes/telegram.php';
 
-$sites = get_db()->query('SELECT * FROM sites WHERE is_active = 1')->fetchAll();
+$sites = get_db()->query(sites_select_sql() . ' WHERE sites.is_active = 1')->fetchAll();
 
 $alerts = [];
 

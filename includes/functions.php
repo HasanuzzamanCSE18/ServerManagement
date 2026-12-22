@@ -3,6 +3,19 @@
 require_once __DIR__ . '/db.php';
 
 /**
+ * Base SELECT for a site row joined with the server (hosting account) it
+ * belongs to — every query that needs a site's provider name or cPanel
+ * credentials should start from this, rather than querying `sites` alone.
+ */
+function sites_select_sql(): string
+{
+    return 'SELECT sites.*, servers.name AS server_name, servers.provider AS provider,
+                    servers.cpanel_host, servers.cpanel_username, servers.cpanel_api_token
+             FROM sites
+             JOIN servers ON servers.id = sites.server_id';
+}
+
+/**
  * Fetch a URL and return status code, response time, final headers/body.
  * Uses native PHP streams (no curl extension dependency) so it works
  * regardless of which optional extensions a given PHP build has loaded.
@@ -204,6 +217,58 @@ function cpanel_get_php_version(string $host, string $username, string $apiToken
     }
 
     return null;
+}
+
+/**
+ * List every domain (main, addon, sub, parked) under a cPanel account via
+ * UAPI's DomainInfo module. This is how a "server" (hosting account the
+ * owner has real API credentials for) proves which domains actually live
+ * on it — sites are only ever added from this list, or as a manually
+ * named domain under a server you've connected, never a bare unverified
+ * URL.
+ */
+function cpanel_list_domains(string $host, string $username, string $apiToken): array
+{
+    $url = 'https://' . rtrim($host, '/') . ':2083/execute/DomainInfo/list_domains';
+
+    $context = stream_context_create([
+        'http' => [
+            'method' => 'GET',
+            'timeout' => 15,
+            'ignore_errors' => true,
+            'header' => "Authorization: cpanel {$username}:{$apiToken}\r\n",
+        ],
+        'ssl' => ['verify_peer' => true, 'verify_peer_name' => true],
+    ]);
+
+    $body = @file_get_contents($url, false, $context);
+    if ($body === false) {
+        return ['ok' => false, 'error' => 'cPanel-এর সাথে সংযোগ করা যায়নি। হোস্টনেম ঠিক আছে কিনা দেখুন।', 'domains' => []];
+    }
+
+    $data = json_decode($body, true);
+    if (!is_array($data) || empty($data['data'])) {
+        $errMsg = $data['errors'][0] ?? 'ইউজারনেম বা API token ভুল হতে পারে।';
+        return ['ok' => false, 'error' => is_string($errMsg) ? $errMsg : 'ডোমেইন তালিকা পাওয়া যায়নি।', 'domains' => []];
+    }
+
+    $domains = [];
+    $d = $data['data'];
+
+    if (!empty($d['main_domain'])) {
+        $domains[] = ['domain' => $d['main_domain'], 'type' => 'main'];
+    }
+    foreach (($d['addon_domains'] ?? []) as $domain) {
+        $domains[] = ['domain' => $domain, 'type' => 'addon'];
+    }
+    foreach (($d['sub_domains'] ?? []) as $domain) {
+        $domains[] = ['domain' => $domain, 'type' => 'sub'];
+    }
+    foreach (($d['parked_domains'] ?? []) as $domain) {
+        $domains[] = ['domain' => $domain, 'type' => 'parked'];
+    }
+
+    return ['ok' => true, 'error' => null, 'domains' => $domains];
 }
 
 function cpanel_fetch_vhost_versions(string $host, string $username, string $apiToken): ?array

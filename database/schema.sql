@@ -1,21 +1,35 @@
 CREATE DATABASE IF NOT EXISTS server_management CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE server_management;
 
-CREATE TABLE IF NOT EXISTS sites (
+-- A "server" is a hosting account the owner actually controls (cPanel access).
+-- Every site belongs to one: sites are only ever added by discovering, or
+-- manually naming, a domain that lives under a server you've connected —
+-- never a bare, unverified URL.
+CREATE TABLE IF NOT EXISTS servers (
     id INT AUTO_INCREMENT PRIMARY KEY,
     name VARCHAR(150) NOT NULL,
-    url VARCHAR(255) NOT NULL,
     provider VARCHAR(100) NOT NULL DEFAULT '',
-    cms VARCHAR(50) NOT NULL DEFAULT 'unknown',
-    api_key VARCHAR(100) DEFAULT NULL,
-    hosting_renewal_date DATE DEFAULT NULL,
     cpanel_host VARCHAR(255) DEFAULT NULL,
     cpanel_username VARCHAR(100) DEFAULT NULL,
     cpanel_api_token VARCHAR(255) DEFAULT NULL,
     notes TEXT,
-    is_active TINYINT(1) NOT NULL DEFAULT 1,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS sites (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    server_id INT NOT NULL,
+    name VARCHAR(150) NOT NULL,
+    url VARCHAR(255) NOT NULL,
+    cms VARCHAR(50) NOT NULL DEFAULT 'unknown',
+    api_key VARCHAR(100) DEFAULT NULL,
+    hosting_renewal_date DATE DEFAULT NULL,
+    notes TEXT,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS site_checks (

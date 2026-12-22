@@ -59,7 +59,7 @@ require __DIR__ . '/includes/layout_top.php';
 ?>
 
 <div class="max-w-xl">
-    <div class="bg-white rounded-lg shadow p-6">
+    <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
         <h2 class="font-semibold text-lg mb-4">সেটিংস</h2>
 
         <?php if ($saved): ?>
@@ -74,49 +74,49 @@ require __DIR__ . '/includes/layout_top.php';
         <form method="post" class="space-y-4">
             <input type="hidden" name="action" value="save">
             <div>
-                <label class="block text-xs text-gray-500 mb-1">Telegram Bot Token</label>
-                <input name="telegram_bot_token" value="<?= htmlspecialchars($tokenVal) ?>" class="w-full border rounded px-3 py-2 text-sm font-mono" placeholder="123456:ABC-DEF...">
+                <label class="block text-sm text-slate-500 mb-1">Telegram Bot Token</label>
+                <input name="telegram_bot_token" value="<?= htmlspecialchars($tokenVal) ?>" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono" placeholder="123456:ABC-DEF...">
             </div>
             <div>
-                <label class="block text-xs text-gray-500 mb-1">Telegram Chat ID</label>
-                <input name="telegram_chat_id" value="<?= htmlspecialchars($chatIdVal) ?>" class="w-full border rounded px-3 py-2 text-sm font-mono" placeholder="123456789">
+                <label class="block text-sm text-slate-500 mb-1">Telegram Chat ID</label>
+                <input name="telegram_chat_id" value="<?= htmlspecialchars($chatIdVal) ?>" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono" placeholder="123456789">
             </div>
             <div>
-                <label class="block text-xs text-gray-500 mb-1">SSL এক্সপায়ারির কত দিন আগে Warning (দিন)</label>
-                <input type="number" name="ssl_warn_days" value="<?= htmlspecialchars($sslWarnVal) ?>" class="w-full border rounded px-3 py-2 text-sm">
+                <label class="block text-sm text-slate-500 mb-1">SSL এক্সপায়ারির কত দিন আগে Warning (দিন)</label>
+                <input type="number" name="ssl_warn_days" value="<?= htmlspecialchars($sslWarnVal) ?>" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
             </div>
             <div>
-                <label class="block text-xs text-gray-500 mb-1">আপডেট কত দিন পুরোনো হলে Warning (দিন)</label>
-                <input type="number" name="update_warn_days" value="<?= htmlspecialchars($updateWarnVal) ?>" class="w-full border rounded px-3 py-2 text-sm">
+                <label class="block text-sm text-slate-500 mb-1">আপডেট কত দিন পুরোনো হলে Warning (দিন)</label>
+                <input type="number" name="update_warn_days" value="<?= htmlspecialchars($updateWarnVal) ?>" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
             </div>
             <div>
-                <label class="block text-xs text-gray-500 mb-1">ডোমেইন এক্সপায়ারির কত দিন আগে Warning (দিন)</label>
-                <input type="number" name="domain_warn_days" value="<?= htmlspecialchars($domainWarnVal) ?>" class="w-full border rounded px-3 py-2 text-sm">
+                <label class="block text-sm text-slate-500 mb-1">ডোমেইন এক্সপায়ারির কত দিন আগে Warning (দিন)</label>
+                <input type="number" name="domain_warn_days" value="<?= htmlspecialchars($domainWarnVal) ?>" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
             </div>
             <div>
-                <label class="block text-xs text-gray-500 mb-1">হোস্টিং রিনিউয়ালের কত দিন আগে Warning (দিন)</label>
-                <input type="number" name="hosting_renewal_warn_days" value="<?= htmlspecialchars($hostingWarnVal) ?>" class="w-full border rounded px-3 py-2 text-sm">
+                <label class="block text-sm text-slate-500 mb-1">হোস্টিং রিনিউয়ালের কত দিন আগে Warning (দিন)</label>
+                <input type="number" name="hosting_renewal_warn_days" value="<?= htmlspecialchars($hostingWarnVal) ?>" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
             </div>
             <div>
-                <label class="block text-xs text-gray-500 mb-1">Magento সর্বশেষ স্টেবল ভার্সন (ঐচ্ছিক, ম্যানুয়ালি আপডেট করতে হবে)</label>
-                <input type="text" name="magento_latest_version" value="<?= htmlspecialchars($magentoLatestVal) ?>" placeholder="যেমনঃ 2.4.7" class="w-full border rounded px-3 py-2 text-sm">
-                <p class="text-xs text-gray-400 mt-1">Magento-এর কোনো automatic update-check API নেই, তাই এখানে সর্বশেষ ভার্সনটা মাঝে মাঝে ম্যানুয়ালি বসিয়ে দিলে ড্যাশবোর্ড তুলনা করে দেখাবে। সর্বশেষ ভার্সন <a href="https://experienceleague.adobe.com/en/docs/commerce-operations/release/notes/overview" target="_blank" class="text-sky-600 underline">এখানে</a> দেখুন।</p>
+                <label class="block text-sm text-slate-500 mb-1">Magento সর্বশেষ স্টেবল ভার্সন (ঐচ্ছিক, ম্যানুয়ালি আপডেট করতে হবে)</label>
+                <input type="text" name="magento_latest_version" value="<?= htmlspecialchars($magentoLatestVal) ?>" placeholder="যেমনঃ 2.4.7" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+                <p class="text-sm text-slate-400 mt-1">Magento-এর কোনো automatic update-check API নেই, তাই এখানে সর্বশেষ ভার্সনটা মাঝে মাঝে ম্যানুয়ালি বসিয়ে দিলে ড্যাশবোর্ড তুলনা করে দেখাবে। সর্বশেষ ভার্সন <a href="https://experienceleague.adobe.com/en/docs/commerce-operations/release/notes/overview" target="_blank" class="text-indigo-600 underline">এখানে</a> দেখুন।</p>
             </div>
-            <button class="bg-sky-600 text-white rounded px-4 py-2 text-sm font-medium hover:bg-sky-700">সেভ করুন</button>
+            <button class="bg-indigo-600 text-white rounded px-4 py-2 text-sm font-medium hover:bg-indigo-700">সেভ করুন</button>
         </form>
 
         <form method="post" class="mt-3">
             <input type="hidden" name="action" value="test_telegram">
-            <button class="border border-sky-600 text-sky-600 rounded px-4 py-2 text-sm font-medium hover:bg-sky-50">Telegram টেস্ট মেসেজ পাঠান</button>
+            <button class="border border-indigo-600 text-indigo-600 rounded-lg px-4 py-2 text-sm font-medium hover:bg-indigo-50">Telegram টেস্ট মেসেজ পাঠান</button>
         </form>
 
-        <div class="mt-6 text-xs text-gray-500 leading-relaxed">
+        <div class="mt-6 text-sm text-slate-500 leading-relaxed">
             <p class="font-semibold mb-1">Telegram Bot Token কীভাবে পাবেন:</p>
             <p>Telegram-এ <b>@BotFather</b> কে মেসেজ দিয়ে <code>/newbot</code> কমান্ড চালান, bot token পেয়ে যাবেন। Chat ID পেতে <b>@userinfobot</b> কে মেসেজ দিন।</p>
         </div>
     </div>
 
-    <div class="bg-white rounded-lg shadow p-6 mt-6">
+    <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 mt-6">
         <h2 class="font-semibold text-lg mb-4">পাসওয়ার্ড পরিবর্তন</h2>
 
         <?php if ($passwordSaved): ?>
@@ -129,18 +129,18 @@ require __DIR__ . '/includes/layout_top.php';
         <form method="post" class="space-y-4">
             <input type="hidden" name="action" value="change_password">
             <div>
-                <label class="block text-xs text-gray-500 mb-1">বর্তমান পাসওয়ার্ড</label>
-                <input type="password" name="current_password" required class="w-full border rounded px-3 py-2 text-sm">
+                <label class="block text-sm text-slate-500 mb-1">বর্তমান পাসওয়ার্ড</label>
+                <input type="password" name="current_password" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
             </div>
             <div>
-                <label class="block text-xs text-gray-500 mb-1">নতুন পাসওয়ার্ড (কমপক্ষে ৮ অক্ষর)</label>
-                <input type="password" name="new_password" required minlength="8" class="w-full border rounded px-3 py-2 text-sm">
+                <label class="block text-sm text-slate-500 mb-1">নতুন পাসওয়ার্ড (কমপক্ষে ৮ অক্ষর)</label>
+                <input type="password" name="new_password" required minlength="8" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
             </div>
             <div>
-                <label class="block text-xs text-gray-500 mb-1">নতুন পাসওয়ার্ড আবার লিখুন</label>
-                <input type="password" name="confirm_password" required minlength="8" class="w-full border rounded px-3 py-2 text-sm">
+                <label class="block text-sm text-slate-500 mb-1">নতুন পাসওয়ার্ড আবার লিখুন</label>
+                <input type="password" name="confirm_password" required minlength="8" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
             </div>
-            <button class="bg-sky-600 text-white rounded px-4 py-2 text-sm font-medium hover:bg-sky-700">পাসওয়ার্ড পরিবর্তন করুন</button>
+            <button class="bg-indigo-600 text-white rounded px-4 py-2 text-sm font-medium hover:bg-indigo-700">পাসওয়ার্ড পরিবর্তন করুন</button>
         </form>
     </div>
 </div>

@@ -8,7 +8,7 @@ require_once __DIR__ . '/includes/telegram.php';
 $siteId = isset($_GET['site_id']) ? (int) $_GET['site_id'] : 0;
 
 if ($siteId > 0) {
-    $stmt = get_db()->prepare('SELECT * FROM sites WHERE id = ?');
+    $stmt = get_db()->prepare(sites_select_sql() . ' WHERE sites.id = ?');
     $stmt->execute([$siteId]);
     $site = $stmt->fetch();
     if ($site) {
