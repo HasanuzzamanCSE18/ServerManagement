@@ -22,6 +22,8 @@ $uptime7 = uptime_percent_for_site($siteId, 7);
 $uptime30 = uptime_percent_for_site($siteId, 30);
 $missingHeaders = ($check && $check['security_headers_missing']) ? json_decode($check['security_headers_missing'], true) : [];
 $exposedPaths = ($check && $check['exposed_paths_json']) ? json_decode($check['exposed_paths_json'], true) : [];
+$openPorts = ($check && $check['open_ports_json']) ? json_decode($check['open_ports_json'], true) : [];
+$coreIntegrity = ($check && $check['wp_core_integrity_json']) ? json_decode($check['wp_core_integrity_json'], true) : null;
 
 require __DIR__ . '/includes/layout_top.php';
 ?>
@@ -121,8 +123,14 @@ require __DIR__ . '/includes/layout_top.php';
             </div>
         </div>
 
-        <?php if (!empty($missingHeaders) || !empty($exposedPaths)): ?>
+        <?php if (!empty($missingHeaders) || !empty($exposedPaths) || !empty($openPorts) || !empty($check['blacklisted'])): ?>
         <div class="mt-5 grid md:grid-cols-2 gap-4">
+            <?php if (!empty($check['blacklisted'])): ?>
+            <div class="bg-red-50 border border-red-200 rounded p-3 text-sm">
+                <div class="font-medium text-red-700 mb-1">🚨 Google Safe Browsing ব্ল্যাকলিস্ট</div>
+                <p class="text-sm text-red-700">এই সাইট malware/phishing হিসেবে ব্ল্যাকলিস্টেড<?= $check['blacklist_reason'] ? ': ' . htmlspecialchars($check['blacklist_reason']) : '' ?>।</p>
+            </div>
+            <?php endif; ?>
             <?php if (!empty($missingHeaders)): ?>
             <div class="bg-amber-50 border border-amber-200 rounded p-3 text-sm">
                 <div class="font-medium text-amber-700 mb-1">⚠ মিসিং সিকিউরিটি হেডার</div>
@@ -141,6 +149,17 @@ require __DIR__ . '/includes/layout_top.php';
                         <li><?= htmlspecialchars($p) ?></li>
                     <?php endforeach; ?>
                 </ul>
+            </div>
+            <?php endif; ?>
+            <?php if (!empty($openPorts)): ?>
+            <div class="bg-amber-50 border border-amber-200 rounded p-3 text-sm">
+                <div class="font-medium text-amber-700 mb-1">⚠ পাবলিকলি খোলা পোর্ট</div>
+                <ul class="text-sm text-amber-700 list-disc list-inside">
+                    <?php foreach ($openPorts as $p): ?>
+                        <li><?= htmlspecialchars($p) ?></li>
+                    <?php endforeach; ?>
+                </ul>
+                <p class="text-sm text-amber-600 mt-1">এই সার্ভিসগুলো সাধারণত পাবলিকলি খোলা রাখা উচিত না — হোস্টিং ফায়ারওয়াল/cPanel থেকে বন্ধ করা বা শুধু নির্দিষ্ট IP থেকে অ্যাক্সেসযোগ্য করা বিবেচনা করুন।</p>
             </div>
             <?php endif; ?>
         </div>
@@ -231,6 +250,45 @@ require __DIR__ . '/includes/layout_top.php';
         </table>
     </div>
 </div>
+
+<?php if ($coreIntegrity): ?>
+<?php $integrityIssues = count($coreIntegrity['modified'] ?? []) + count($coreIntegrity['unexpected'] ?? []) + count($coreIntegrity['missing'] ?? []); ?>
+<div class="bg-white rounded-xl shadow-sm border border-slate-200 p-4 mt-6">
+    <div class="font-semibold text-sm mb-2">🛡 WordPress কোর ফাইল ইন্টিগ্রিটি</div>
+    <?php if ($integrityIssues === 0): ?>
+        <p class="text-sm text-emerald-600">সব কোর ফাইল WordPress.org-এর অফিসিয়াল ভার্সনের সাথে মিলেছে — কোনো অস্বাভাবিক পরিবর্তন পাওয়া যায়নি।</p>
+    <?php else: ?>
+        <p class="text-sm text-red-600 mb-2">কোর ফাইলে অস্বাভাবিক পরিবর্তন পাওয়া গেছে — এটা হ্যাক/ম্যালওয়্যারের লক্ষণ হতে পারে। প্রতিটা ফাইল ম্যানুয়ালি যাচাই করুন।</p>
+        <div class="grid md:grid-cols-3 gap-4 text-sm">
+            <?php if (!empty($coreIntegrity['modified'])): ?>
+            <div>
+                <div class="font-medium text-red-700 mb-1">পরিবর্তিত ফাইল (<?= count($coreIntegrity['modified']) ?>)</div>
+                <ul class="text-sm text-red-700 list-disc list-inside break-all">
+                    <?php foreach ($coreIntegrity['modified'] as $f): ?><li><?= htmlspecialchars($f) ?></li><?php endforeach; ?>
+                </ul>
+            </div>
+            <?php endif; ?>
+            <?php if (!empty($coreIntegrity['unexpected'])): ?>
+            <div>
+                <div class="font-medium text-red-700 mb-1">অপ্রত্যাশিত/বাড়তি ফাইল (<?= count($coreIntegrity['unexpected']) ?>)</div>
+                <ul class="text-sm text-red-700 list-disc list-inside break-all">
+                    <?php foreach ($coreIntegrity['unexpected'] as $f): ?><li><?= htmlspecialchars($f) ?></li><?php endforeach; ?>
+                </ul>
+            </div>
+            <?php endif; ?>
+            <?php if (!empty($coreIntegrity['missing'])): ?>
+            <div>
+                <div class="font-medium text-amber-700 mb-1">মিসিং কোর ফাইল (<?= count($coreIntegrity['missing']) ?>)</div>
+                <ul class="text-sm text-amber-700 list-disc list-inside break-all">
+                    <?php foreach ($coreIntegrity['missing'] as $f): ?><li><?= htmlspecialchars($f) ?></li><?php endforeach; ?>
+                </ul>
+            </div>
+            <?php endif; ?>
+        </div>
+    <?php endif; ?>
+    <p class="text-sm text-slate-400 mt-2">শেষ চেক: <?= htmlspecialchars($coreIntegrity['checked_at'] ?? '-') ?></p>
+</div>
+<?php endif; ?>
 <?php endif; ?>
 
 <?php require __DIR__ . '/includes/layout_bottom.php'; ?>

@@ -53,6 +53,10 @@ CREATE TABLE IF NOT EXISTS site_checks (
     exposed_paths_json TEXT DEFAULT NULL,
     php_version VARCHAR(20) DEFAULT NULL,
     magento_version VARCHAR(30) DEFAULT NULL,
+    blacklisted TINYINT(1) DEFAULT NULL,
+    blacklist_reason VARCHAR(255) DEFAULT NULL,
+    open_ports_json TEXT DEFAULT NULL,
+    wp_core_integrity_json TEXT DEFAULT NULL,
     risk_level ENUM('green','yellow','red') NOT NULL DEFAULT 'green',
     risk_reason TEXT,
     checked_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -79,4 +83,5 @@ INSERT IGNORE INTO settings (`key`, `value`) VALUES
     ('update_warn_days', '60'),
     ('domain_warn_days', '30'),
     ('hosting_renewal_warn_days', '14'),
-    ('magento_latest_version', '');
+    ('magento_latest_version', ''),
+    ('google_safe_browsing_api_key', '');

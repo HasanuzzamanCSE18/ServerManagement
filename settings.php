@@ -20,6 +20,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         set_setting('domain_warn_days', (string)(int)($_POST['domain_warn_days'] ?? 30));
         set_setting('hosting_renewal_warn_days', (string)(int)($_POST['hosting_renewal_warn_days'] ?? 14));
         set_setting('magento_latest_version', trim($_POST['magento_latest_version'] ?? ''));
+        set_setting('google_safe_browsing_api_key', trim($_POST['google_safe_browsing_api_key'] ?? ''));
         $saved = true;
     } elseif ($action === 'test_telegram') {
         $testResult = telegram_send('✅ ServerManagement থেকে টেস্ট মেসেজ। Telegram নোটিফিকেশন ঠিকভাবে কাজ করছে।');
@@ -54,6 +55,7 @@ $updateWarnVal = get_setting('update_warn_days', '60');
 $domainWarnVal = get_setting('domain_warn_days', '30');
 $hostingWarnVal = get_setting('hosting_renewal_warn_days', '14');
 $magentoLatestVal = get_setting('magento_latest_version', '');
+$safeBrowsingKeyVal = get_setting('google_safe_browsing_api_key', '');
 
 require __DIR__ . '/includes/layout_top.php';
 ?>
@@ -101,6 +103,11 @@ require __DIR__ . '/includes/layout_top.php';
                 <label class="block text-sm text-slate-500 mb-1">Magento সর্বশেষ স্টেবল ভার্সন (ঐচ্ছিক, ম্যানুয়ালি আপডেট করতে হবে)</label>
                 <input type="text" name="magento_latest_version" value="<?= htmlspecialchars($magentoLatestVal) ?>" placeholder="যেমনঃ 2.4.7" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
                 <p class="text-sm text-slate-400 mt-1">Magento-এর কোনো automatic update-check API নেই, তাই এখানে সর্বশেষ ভার্সনটা মাঝে মাঝে ম্যানুয়ালি বসিয়ে দিলে ড্যাশবোর্ড তুলনা করে দেখাবে। সর্বশেষ ভার্সন <a href="https://experienceleague.adobe.com/en/docs/commerce-operations/release/notes/overview" target="_blank" class="text-indigo-600 underline">এখানে</a> দেখুন।</p>
+            </div>
+            <div>
+                <label class="block text-sm text-slate-500 mb-1">Google Safe Browsing API Key (ঐচ্ছিক — ব্ল্যাকলিস্ট চেকের জন্য)</label>
+                <input type="password" name="google_safe_browsing_api_key" value="<?= htmlspecialchars($safeBrowsingKeyVal) ?>" placeholder="AIza..." class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono">
+                <p class="text-sm text-slate-400 mt-1">সাইট malware/phishing হিসেবে Google-এ ব্ল্যাকলিস্টেড কিনা চেক করতে একটা ফ্রি API key লাগবে। <a href="https://developers.google.com/safe-browsing/v4/get-started" target="_blank" class="text-indigo-600 underline">Google Cloud Console</a> থেকে "Safe Browsing API" এনাবল করে একটা API key বানিয়ে এখানে বসান। খালি রাখলে এই চেকটা স্কিপ হয়ে যাবে।</p>
             </div>
             <button class="bg-indigo-600 text-white rounded px-4 py-2 text-sm font-medium hover:bg-indigo-700">সেভ করুন</button>
         </form>

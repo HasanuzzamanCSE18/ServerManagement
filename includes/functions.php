@@ -526,14 +526,107 @@ function security_summary(array $check): array
 {
     $missing = !empty($check['security_headers_missing']) ? (json_decode($check['security_headers_missing'], true) ?: []) : [];
     $exposed = !empty($check['exposed_paths_json']) ? (json_decode($check['exposed_paths_json'], true) ?: []) : [];
+    $openPorts = !empty($check['open_ports_json']) ? (json_decode($check['open_ports_json'], true) ?: []) : [];
+    $integrity = !empty($check['wp_core_integrity_json']) ? (json_decode($check['wp_core_integrity_json'], true) ?: []) : [];
+    $integrityIssues = count($integrity['modified'] ?? []) + count($integrity['unexpected'] ?? []);
 
+    if (!empty($check['blacklisted'])) {
+        return ['level' => 'red', 'label' => 'ব্ল্যাকলিস্টেড'];
+    }
+    if ($integrityIssues > 0) {
+        return ['level' => 'red', 'label' => "কোর ফাইল পরিবর্তিত ({$integrityIssues})"];
+    }
     if ($exposed) {
         return ['level' => 'red', 'label' => 'পাথ উন্মুক্ত (' . count($exposed) . ')'];
+    }
+    if ($openPorts) {
+        return ['level' => 'yellow', 'label' => 'পোর্ট খোলা (' . count($openPorts) . ')'];
     }
     if ($missing) {
         return ['level' => 'yellow', 'label' => count($missing) . 'টা হেডার মিসিং'];
     }
     return ['level' => 'green', 'label' => 'নিরাপদ'];
+}
+
+/**
+ * Check this site's own domain against Google's Safe Browsing blacklist
+ * (malware / phishing / unwanted software). Needs a free API key from
+ * Google Cloud Console, set in সেটিংস. Returns null (not false) for
+ * 'blacklisted' when the key is missing or the API call itself failed,
+ * so compute_risk() can tell "clean" apart from "couldn't check".
+ */
+function google_safe_browsing_check(string $url, string $apiKey): array
+{
+    if ($apiKey === '') {
+        return ['blacklisted' => null, 'reason' => null];
+    }
+
+    $payload = json_encode([
+        'client' => ['clientId' => 'servermanagement-dashboard', 'clientVersion' => '1.0'],
+        'threatInfo' => [
+            'threatTypes' => ['MALWARE', 'SOCIAL_ENGINEERING', 'UNWANTED_SOFTWARE', 'POTENTIALLY_HARMFUL_APPLICATION'],
+            'platformTypes' => ['ANY_PLATFORM'],
+            'threatEntryTypes' => ['URL'],
+            'threatEntries' => [['url' => $url]],
+        ],
+    ]);
+
+    $context = stream_context_create([
+        'http' => [
+            'method' => 'POST',
+            'header' => "Content-Type: application/json\r\n",
+            'content' => $payload,
+            'timeout' => 8,
+            'ignore_errors' => true,
+        ],
+    ]);
+
+    $endpoint = 'https://safebrowsing.googleapis.com/v4/threatMatches:find?key=' . urlencode($apiKey);
+    $response = @file_get_contents($endpoint, false, $context);
+    if ($response === false) {
+        return ['blacklisted' => null, 'reason' => null];
+    }
+
+    $data = json_decode($response, true);
+    if (!is_array($data)) {
+        return ['blacklisted' => null, 'reason' => null];
+    }
+
+    if (!empty($data['matches'])) {
+        $types = array_unique(array_column($data['matches'], 'threatType'));
+        return ['blacklisted' => true, 'reason' => implode(', ', $types)];
+    }
+
+    // An empty {} body (no "matches" key, no "error" key) means "clean".
+    if (!isset($data['error'])) {
+        return ['blacklisted' => false, 'reason' => null];
+    }
+
+    return ['blacklisted' => null, 'reason' => null];
+}
+
+/**
+ * A short, conservative TCP check against this site's own hostname only
+ * (never a port range, never the wider server IP) — deliberately limited to
+ * a handful of commonly-targeted database/remote-access ports. Shared
+ * hosting puts many customers on one IP, so anything wider risks looking
+ * like an attack on neighbours and can violate a host's acceptable-use
+ * policy even when run against your own domain.
+ */
+function check_common_ports(string $host): array
+{
+    $ports = [21 => 'FTP', 22 => 'SSH', 3306 => 'MySQL', 5432 => 'PostgreSQL', 6379 => 'Redis', 27017 => 'MongoDB'];
+    $open = [];
+
+    foreach ($ports as $port => $label) {
+        $conn = @fsockopen($host, $port, $errno, $errstr, 1.5);
+        if ($conn) {
+            $open[] = $label . ' (' . $port . ')';
+            fclose($conn);
+        }
+    }
+
+    return $open;
 }
 
 /**
@@ -584,6 +677,28 @@ function compute_risk(array $check, int $sslWarnDays, int $updateWarnDays, int $
         if (!empty($missing)) {
             $level = $level === 'red' ? 'red' : 'yellow';
             $reasons[] = count($missing) . 'টা সিকিউরিটি হেডার মিসিং';
+        }
+    }
+
+    if (!empty($check['blacklisted'])) {
+        $level = 'red';
+        $reasons[] = 'Google Safe Browsing ব্ল্যাকলিস্টে আছে' . ($check['blacklist_reason'] ? " ({$check['blacklist_reason']})" : '');
+    }
+
+    if (!empty($check['open_ports_json'])) {
+        $openPorts = json_decode($check['open_ports_json'], true);
+        if (!empty($openPorts)) {
+            $level = $level === 'red' ? 'red' : 'yellow';
+            $reasons[] = 'পাবলিকলি খোলা পোর্ট: ' . implode(', ', $openPorts);
+        }
+    }
+
+    if (!empty($check['wp_core_integrity_json'])) {
+        $integrity = json_decode($check['wp_core_integrity_json'], true);
+        $issues = (count($integrity['modified'] ?? []) + count($integrity['unexpected'] ?? []));
+        if ($issues > 0) {
+            $level = 'red';
+            $reasons[] = "WordPress কোর ফাইলে সন্দেহজনক পরিবর্তন ({$issues}টা ফাইল)";
         }
     }
 
@@ -653,6 +768,10 @@ function run_site_check(array $site): array
         'exposed_paths_json' => null,
         'php_version' => null,
         'magento_version' => null,
+        'blacklisted' => null,
+        'blacklist_reason' => null,
+        'open_ports_json' => null,
+        'wp_core_integrity_json' => null,
     ];
 
     $domain = domain_expiry_check($site['url']);
@@ -666,6 +785,16 @@ function run_site_check(array $site): array
         $exposed = check_exposed_paths($site['url']);
         $checkData['exposed_paths_json'] = $exposed ? json_encode($exposed) : null;
     }
+
+    $safeBrowsingKey = get_setting('google_safe_browsing_api_key', '');
+    if ($safeBrowsingKey !== '') {
+        $blacklist = google_safe_browsing_check($site['url'], $safeBrowsingKey);
+        $checkData['blacklisted'] = $blacklist['blacklisted'] === null ? null : ($blacklist['blacklisted'] ? 1 : 0);
+        $checkData['blacklist_reason'] = $blacklist['reason'];
+    }
+
+    $openPorts = check_common_ports($host);
+    $checkData['open_ports_json'] = $openPorts ? json_encode($openPorts) : null;
 
     if ($cmsInfo['cms'] === 'Magento' || $site['cms'] === 'Magento') {
         $checkData['cms_detected'] = 'Magento';
@@ -695,6 +824,10 @@ function run_site_check(array $site): array
             $checkData['wp_plugin_updates_count'] = count($pluginUpdates);
             $checkData['wp_theme_updates_count'] = count($themeUpdates);
             $checkData['wp_details_json'] = json_encode($wpStatus);
+
+            if (!empty($wpStatus['core_integrity'])) {
+                $checkData['wp_core_integrity_json'] = json_encode($wpStatus['core_integrity']);
+            }
         }
     }
 
@@ -704,9 +837,9 @@ function run_site_check(array $site): array
 
     $stmt = get_db()->prepare(
         'INSERT INTO site_checks
-            (site_id, http_status, is_up, response_time_ms, ssl_valid, ssl_expires_at, ssl_days_left, cms_detected, cms_version, wp_core_latest, wp_plugin_updates_count, wp_theme_updates_count, wp_details_json, domain_expiry_date, domain_days_left, security_headers_missing, exposed_paths_json, php_version, magento_version, risk_level, risk_reason)
+            (site_id, http_status, is_up, response_time_ms, ssl_valid, ssl_expires_at, ssl_days_left, cms_detected, cms_version, wp_core_latest, wp_plugin_updates_count, wp_theme_updates_count, wp_details_json, domain_expiry_date, domain_days_left, security_headers_missing, exposed_paths_json, php_version, magento_version, blacklisted, blacklist_reason, open_ports_json, wp_core_integrity_json, risk_level, risk_reason)
          VALUES
-            (:site_id, :http_status, :is_up, :response_time_ms, :ssl_valid, :ssl_expires_at, :ssl_days_left, :cms_detected, :cms_version, :wp_core_latest, :wp_plugin_updates_count, :wp_theme_updates_count, :wp_details_json, :domain_expiry_date, :domain_days_left, :security_headers_missing, :exposed_paths_json, :php_version, :magento_version, :risk_level, :risk_reason)'
+            (:site_id, :http_status, :is_up, :response_time_ms, :ssl_valid, :ssl_expires_at, :ssl_days_left, :cms_detected, :cms_version, :wp_core_latest, :wp_plugin_updates_count, :wp_theme_updates_count, :wp_details_json, :domain_expiry_date, :domain_days_left, :security_headers_missing, :exposed_paths_json, :php_version, :magento_version, :blacklisted, :blacklist_reason, :open_ports_json, :wp_core_integrity_json, :risk_level, :risk_reason)'
     );
     $stmt->execute($checkData);
 
