@@ -77,11 +77,24 @@ require __DIR__ . '/includes/layout_top.php';
         <option value="green">শুধু নিরাপদ</option>
         <option value="unchecked">চেক হয়নি</option>
     </select>
+    <select id="page-size" class="border rounded-lg px-2 py-1.5 text-sm">
+        <option value="10">১০টা/পেজ</option>
+        <option value="20" selected>২০টা/পেজ</option>
+        <option value="50">৫০টা/পেজ</option>
+        <option value="100">১০০টা/পেজ</option>
+        <option value="all">সবগুলো</option>
+    </select>
     <button type="button" id="filter-reset" class="text-sm text-slate-500 hover:underline">রিসেট</button>
     <span id="filter-count" class="text-sm text-slate-400 ml-auto"></span>
 </div>
 
-<div class="sm:hidden space-y-3 mb-6">
+<div class="bg-white rounded-xl shadow-sm border border-slate-200 px-3 py-2 mb-6 flex items-center justify-center gap-4" id="pagination-bar">
+    <button type="button" id="page-prev" class="text-sm text-indigo-600 hover:underline disabled:text-slate-300 disabled:no-underline" disabled>← আগের পেজ</button>
+    <span id="page-info" class="text-sm text-slate-500"></span>
+    <button type="button" id="page-next" class="text-sm text-indigo-600 hover:underline disabled:text-slate-300 disabled:no-underline">পরের পেজ →</button>
+</div>
+
+<div class="sm:hidden space-y-3 mb-6" id="mobile-list">
     <?php foreach ($rows as $row): $site = $row['site']; $check = $row['check']; ?>
         <?php
             $color = 'bg-slate-300';
@@ -157,7 +170,7 @@ require __DIR__ . '/includes/layout_top.php';
                 <th class="px-2 py-3">অ্যাকশন</th>
             </tr>
         </thead>
-        <tbody class="divide-y divide-slate-100">
+        <tbody class="divide-y divide-slate-100" id="desktop-rows">
         <?php foreach ($rows as $row): $site = $row['site']; $check = $row['check']; ?>
             <?php
                 $color = 'bg-slate-300';
@@ -246,50 +259,105 @@ require __DIR__ . '/includes/layout_top.php';
     const panelSel = document.getElementById('filter-panel');
     const domainTypeSel = document.getElementById('filter-domain-type');
     const riskSel = document.getElementById('filter-risk');
+    const pageSizeSel = document.getElementById('page-size');
     const resetBtn = document.getElementById('filter-reset');
     const countEl = document.getElementById('filter-count');
-    const rows = document.querySelectorAll('.filter-row');
+    const prevBtn = document.getElementById('page-prev');
+    const nextBtn = document.getElementById('page-next');
+    const pageInfoEl = document.getElementById('page-info');
+    // Mobile cards and desktop table rows render the same $rows in the same
+    // order, so the same match/page-window logic applies to both in lockstep.
+    const mobileRows = document.querySelectorAll('#mobile-list .filter-row');
+    const desktopRows = document.querySelectorAll('#desktop-rows .filter-row');
     const summaryCards = document.querySelectorAll('.summary-card');
 
-    function applyFilters() {
+    let currentPage = 1;
+
+    function matchesFilters(row, server, panel, domainType, risk) {
+        return (!server || row.dataset.server === server)
+            && (!panel || row.dataset.panel === panel)
+            && (!domainType || row.dataset.domainType === domainType)
+            && (!risk || row.dataset.risk === risk);
+    }
+
+    function renderGroup(nodeList, server, panel, domainType, risk, pageSize, pageStart, pageEnd) {
+        let matchedIndex = 0;
+        nodeList.forEach(function (row) {
+            if (!matchesFilters(row, server, panel, domainType, risk)) {
+                row.style.display = 'none';
+                return;
+            }
+            const withinPage = pageSize === Infinity || (matchedIndex >= pageStart && matchedIndex < pageEnd);
+            row.style.display = withinPage ? '' : 'none';
+            matchedIndex++;
+        });
+        return matchedIndex;
+    }
+
+    function render() {
         const server = serverSel.value;
         const panel = panelSel.value;
         const domainType = domainTypeSel.value;
         const risk = riskSel.value;
-        let visible = 0;
+        const pageSize = pageSizeSel.value === 'all' ? Infinity : parseInt(pageSizeSel.value, 10);
 
-        rows.forEach(function (row) {
-            const matches = (!server || row.dataset.server === server)
-                && (!panel || row.dataset.panel === panel)
-                && (!domainType || row.dataset.domainType === domainType)
-                && (!risk || row.dataset.risk === risk);
-            row.style.display = matches ? '' : 'none';
-            if (matches) visible++;
+        // Count matches first (mobile/desktop are identical in count) so the
+        // current page can be clamped before either group is rendered.
+        let totalMatched = 0;
+        mobileRows.forEach(function (row) {
+            if (matchesFilters(row, server, panel, domainType, risk)) totalMatched++;
         });
 
-        countEl.textContent = visible + ' / ' + rows.length + 'টা সাইট দেখানো হচ্ছে';
+        const totalPages = pageSize === Infinity ? 1 : Math.max(1, Math.ceil(totalMatched / pageSize));
+        if (currentPage > totalPages) currentPage = totalPages;
+        if (currentPage < 1) currentPage = 1;
+
+        const pageStart = (currentPage - 1) * pageSize;
+        const pageEnd = currentPage * pageSize;
+
+        renderGroup(mobileRows, server, panel, domainType, risk, pageSize, pageStart, pageEnd);
+        renderGroup(desktopRows, server, panel, domainType, risk, pageSize, pageStart, pageEnd);
+
+        countEl.textContent = totalMatched + ' / ' + mobileRows.length + 'টা সাইট পাওয়া গেছে';
+        pageInfoEl.textContent = pageSize === Infinity ? '' : ('পেজ ' + currentPage + ' / ' + totalPages);
+        prevBtn.disabled = currentPage <= 1;
+        nextBtn.disabled = currentPage >= totalPages;
     }
 
-    serverSel.addEventListener('change', applyFilters);
-    panelSel.addEventListener('change', applyFilters);
-    domainTypeSel.addEventListener('change', applyFilters);
-    riskSel.addEventListener('change', applyFilters);
+    [serverSel, panelSel, domainTypeSel, riskSel, pageSizeSel].forEach(function (el) {
+        el.addEventListener('change', function () {
+            currentPage = 1;
+            render();
+        });
+    });
+
     resetBtn.addEventListener('click', function () {
         serverSel.value = '';
         panelSel.value = '';
         domainTypeSel.value = '';
         riskSel.value = '';
-        applyFilters();
+        currentPage = 1;
+        render();
     });
 
     summaryCards.forEach(function (card) {
         card.addEventListener('click', function () {
             riskSel.value = riskSel.value === card.dataset.risk ? '' : card.dataset.risk;
-            applyFilters();
+            currentPage = 1;
+            render();
         });
     });
 
-    applyFilters();
+    prevBtn.addEventListener('click', function () {
+        currentPage--;
+        render();
+    });
+    nextBtn.addEventListener('click', function () {
+        currentPage++;
+        render();
+    });
+
+    render();
 })();
 </script>
 
