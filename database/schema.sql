@@ -9,9 +9,13 @@ CREATE TABLE IF NOT EXISTS servers (
     id INT AUTO_INCREMENT PRIMARY KEY,
     name VARCHAR(150) NOT NULL,
     provider VARCHAR(100) NOT NULL DEFAULT '',
+    panel_type ENUM('cpanel','plesk') NOT NULL DEFAULT 'cpanel',
     cpanel_host VARCHAR(255) DEFAULT NULL,
     cpanel_username VARCHAR(100) DEFAULT NULL,
     cpanel_api_token VARCHAR(255) DEFAULT NULL,
+    plesk_host VARCHAR(255) DEFAULT NULL,
+    plesk_username VARCHAR(100) DEFAULT NULL,
+    plesk_password VARCHAR(255) DEFAULT NULL,
     notes TEXT,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
@@ -84,4 +88,12 @@ INSERT IGNORE INTO settings (`key`, `value`) VALUES
     ('domain_warn_days', '30'),
     ('hosting_renewal_warn_days', '14'),
     ('magento_latest_version', ''),
-    ('google_safe_browsing_api_key', '');
+    ('google_safe_browsing_api_key', ''),
+    ('smtp_host', ''),
+    ('smtp_port', '587'),
+    ('smtp_encryption', 'tls'),
+    ('smtp_username', ''),
+    ('smtp_password', ''),
+    ('smtp_from_email', ''),
+    ('smtp_from_name', 'Server Management'),
+    ('alert_email_to', '');

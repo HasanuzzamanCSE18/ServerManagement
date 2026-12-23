@@ -14,15 +14,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($action === 'add_server') {
         $name = trim($_POST['name'] ?? '');
         $provider = trim($_POST['provider'] ?? '');
+        $panelType = ($_POST['panel_type'] ?? 'cpanel') === 'plesk' ? 'plesk' : 'cpanel';
         $cpanelHost = trim($_POST['cpanel_host'] ?? '');
         $cpanelUsername = trim($_POST['cpanel_username'] ?? '');
         $cpanelToken = trim($_POST['cpanel_api_token'] ?? '');
+        $pleskHost = trim($_POST['plesk_host'] ?? '');
+        $pleskUsername = trim($_POST['plesk_username'] ?? '');
+        $pleskPassword = trim($_POST['plesk_password'] ?? '');
 
         if ($name === '') {
             $error = 'সার্ভারের নাম আবশ্যক।';
         } else {
-            $db->prepare('INSERT INTO servers (name, provider, cpanel_host, cpanel_username, cpanel_api_token) VALUES (?, ?, ?, ?, ?)')
-                ->execute([$name, $provider, $cpanelHost ?: null, $cpanelUsername ?: null, $cpanelToken ?: null]);
+            $db->prepare('INSERT INTO servers (name, provider, panel_type, cpanel_host, cpanel_username, cpanel_api_token, plesk_host, plesk_username, plesk_password) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+                ->execute([$name, $provider, $panelType, $cpanelHost ?: null, $cpanelUsername ?: null, $cpanelToken ?: null, $pleskHost ?: null, $pleskUsername ?: null, $pleskPassword ?: null]);
             header('Location: sites.php');
             exit;
         }
@@ -30,16 +34,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $id = (int) ($_POST['id'] ?? 0);
         $name = trim($_POST['name'] ?? '');
         $provider = trim($_POST['provider'] ?? '');
+        $panelType = ($_POST['panel_type'] ?? 'cpanel') === 'plesk' ? 'plesk' : 'cpanel';
         $cpanelHost = trim($_POST['cpanel_host'] ?? '');
         $cpanelUsername = trim($_POST['cpanel_username'] ?? '');
         $cpanelToken = trim($_POST['cpanel_api_token'] ?? '');
+        $pleskHost = trim($_POST['plesk_host'] ?? '');
+        $pleskUsername = trim($_POST['plesk_username'] ?? '');
+        $pleskPassword = trim($_POST['plesk_password'] ?? '');
 
-        if ($cpanelToken !== '') {
-            $db->prepare('UPDATE servers SET name = ?, provider = ?, cpanel_host = ?, cpanel_username = ?, cpanel_api_token = ? WHERE id = ?')
-                ->execute([$name, $provider, $cpanelHost ?: null, $cpanelUsername ?: null, $cpanelToken, $id]);
+        if ($cpanelToken !== '' || $pleskPassword !== '') {
+            $db->prepare('UPDATE servers SET name = ?, provider = ?, panel_type = ?, cpanel_host = ?, cpanel_username = ?, cpanel_api_token = COALESCE(NULLIF(?, \'\'), cpanel_api_token), plesk_host = ?, plesk_username = ?, plesk_password = COALESCE(NULLIF(?, \'\'), plesk_password) WHERE id = ?')
+                ->execute([$name, $provider, $panelType, $cpanelHost ?: null, $cpanelUsername ?: null, $cpanelToken, $pleskHost ?: null, $pleskUsername ?: null, $pleskPassword, $id]);
         } else {
-            $db->prepare('UPDATE servers SET name = ?, provider = ?, cpanel_host = ?, cpanel_username = ? WHERE id = ?')
-                ->execute([$name, $provider, $cpanelHost ?: null, $cpanelUsername ?: null, $id]);
+            $db->prepare('UPDATE servers SET name = ?, provider = ?, panel_type = ?, cpanel_host = ?, cpanel_username = ?, plesk_host = ?, plesk_username = ? WHERE id = ?')
+                ->execute([$name, $provider, $panelType, $cpanelHost ?: null, $cpanelUsername ?: null, $pleskHost ?: null, $pleskUsername ?: null, $id]);
         }
         header('Location: sites.php');
         exit;
@@ -54,13 +62,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $stmt->execute([$serverId]);
         $server = $stmt->fetch();
 
-        if ($server && $server['cpanel_host'] && $server['cpanel_username'] && $server['cpanel_api_token']) {
-            $result = cpanel_list_domains($server['cpanel_host'], $server['cpanel_username'], $server['cpanel_api_token']);
-            $discoverResult = ['server_id' => $serverId, 'domains' => $result['domains'], 'error' => $result['error']];
-        } else {
-            $discoverResult = ['server_id' => $serverId, 'domains' => [], 'error' => 'এই সার্ভারে cPanel হোস্ট/ইউজারনেম/API token সেট করা নেই।'];
-        }
+        $result = $server ? server_list_domains($server) : ['ok' => false, 'error' => 'সার্ভার পাওয়া যায়নি।', 'domains' => []];
+        $discoverResult = ['server_id' => $serverId, 'domains' => $result['domains'], 'error' => $result['error']];
         // No redirect: render the page now so the discovered list shows under this server.
+    } elseif ($action === 'add_all_domains') {
+        $serverId = (int) ($_POST['server_id'] ?? 0);
+        $stmt = $db->prepare('SELECT * FROM servers WHERE id = ?');
+        $stmt->execute([$serverId]);
+        $server = $stmt->fetch();
+
+        if ($server) {
+            $result = server_list_domains($server);
+            $existingStmt = $db->prepare('SELECT url FROM sites WHERE server_id = ?');
+            $existingStmt->execute([$serverId]);
+            $existingHosts = array_map(
+                fn($row) => strtolower(parse_url($row['url'], PHP_URL_HOST) ?: ''),
+                $existingStmt->fetchAll()
+            );
+
+            $insertStmt = $db->prepare('INSERT INTO sites (server_id, name, url, cms) VALUES (?, ?, ?, \'unknown\')');
+            foreach ($result['domains'] as $d) {
+                if (in_array(strtolower($d['domain']), $existingHosts, true)) {
+                    continue;
+                }
+                $url = 'https://' . $d['domain'];
+                $insertStmt->execute([$serverId, $d['domain'], $url]);
+            }
+        }
+        header('Location: sites.php');
+        exit;
     } elseif ($action === 'add_site') {
         $serverId = (int) ($_POST['server_id'] ?? 0);
         $domain = trim($_POST['domain'] ?? '');
@@ -141,7 +171,7 @@ require __DIR__ . '/includes/layout_top.php';
 
 <details class="mb-6 bg-white rounded-xl shadow-sm border border-slate-200">
     <summary class="px-5 py-4 font-medium text-slate-800 cursor-pointer select-none">+ নতুন সার্ভার (হোস্টিং অ্যাকাউন্ট) যোগ করুন</summary>
-    <form method="post" class="px-5 pb-5 grid md:grid-cols-5 gap-3">
+    <form method="post" class="px-5 pb-5 grid md:grid-cols-5 gap-3" onchange="if(event.target.name==='panel_type'){this.querySelectorAll('.panel-cpanel').forEach(e=>e.classList.toggle('hidden', event.target.value!=='cpanel'));this.querySelectorAll('.panel-plesk').forEach(e=>e.classList.toggle('hidden', event.target.value!=='plesk'));}">
         <input type="hidden" name="action" value="add_server">
         <div>
             <label class="block text-sm text-slate-500 mb-1">সার্ভারের নাম</label>
@@ -157,19 +187,38 @@ require __DIR__ . '/includes/layout_top.php';
             </select>
         </div>
         <div>
+            <label class="block text-sm text-slate-500 mb-1">প্যানেল টাইপ</label>
+            <select name="panel_type" class="w-full border rounded-lg px-3 py-2 text-sm">
+                <option value="cpanel">cPanel</option>
+                <option value="plesk">Plesk</option>
+            </select>
+        </div>
+        <div class="panel-cpanel">
             <label class="block text-sm text-slate-500 mb-1">cPanel হোস্ট</label>
             <input name="cpanel_host" placeholder="gatorNNN.hostgator.com" class="w-full border rounded-lg px-3 py-2 text-sm">
         </div>
-        <div>
+        <div class="panel-cpanel">
             <label class="block text-sm text-slate-500 mb-1">cPanel ইউজারনেম</label>
             <input name="cpanel_username" class="w-full border rounded-lg px-3 py-2 text-sm">
         </div>
-        <div>
+        <div class="panel-cpanel">
             <label class="block text-sm text-slate-500 mb-1">API token</label>
             <input type="password" name="cpanel_api_token" autocomplete="new-password" class="w-full border rounded-lg px-3 py-2 text-sm">
         </div>
+        <div class="panel-plesk hidden">
+            <label class="block text-sm text-slate-500 mb-1">Plesk হোস্ট</label>
+            <input name="plesk_host" placeholder="example.com" class="w-full border rounded-lg px-3 py-2 text-sm">
+        </div>
+        <div class="panel-plesk hidden">
+            <label class="block text-sm text-slate-500 mb-1">Plesk ইউজারনেম</label>
+            <input name="plesk_username" placeholder="sm-dashboard-api" class="w-full border rounded-lg px-3 py-2 text-sm">
+        </div>
+        <div class="panel-plesk hidden">
+            <label class="block text-sm text-slate-500 mb-1">Plesk পাসওয়ার্ড</label>
+            <input type="password" name="plesk_password" autocomplete="new-password" class="w-full border rounded-lg px-3 py-2 text-sm">
+        </div>
         <div class="md:col-span-5">
-            <p class="text-sm text-slate-400 mb-2">cPanel → Security → Manage API Tokens থেকে একটা token বানান, এবং শুধু DomainInfo + LangPHP স্কোপে সীমাবদ্ধ রাখুন। হোস্ট/ইউজারনেম/token খালি রেখেও সার্ভার বানানো যায় — পরে ডোমেইন ম্যানুয়ালি যোগ করতে পারবেন, শুধু অটো-ডিসকভারি আর PHP ভার্সন চেক কাজ করবে না।</p>
+            <p class="text-sm text-slate-400 mb-2">cPanel → Security → Manage API Tokens থেকে একটা token বানান, এবং শুধু DomainInfo + LangPHP স্কোপে সীমাবদ্ধ রাখুন। Plesk-এ একটা আলাদা Restricted-Mode অ্যাডমিন অ্যাকাউন্ট (শুধু remote API + PHP settings পারমিশন) বানিয়ে তার username/password ব্যবহার করুন — আসল admin অ্যাকাউন্ট কখনো এখানে দেবেন না। হোস্ট/ইউজারনেম/token-পাসওয়ার্ড খালি রেখেও সার্ভার বানানো যায় — পরে ডোমেইন ম্যানুয়ালি যোগ করতে পারবেন, শুধু অটো-ডিসকভারি আর PHP ভার্সন চেক কাজ করবে না।</p>
             <button class="bg-indigo-600 text-white rounded-lg px-4 py-2 text-sm font-medium hover:bg-indigo-700">সার্ভার যোগ করুন</button>
         </div>
     </form>
@@ -184,23 +233,25 @@ require __DIR__ . '/includes/layout_top.php';
                 <div class="flex items-center flex-wrap gap-2">
                     <span class="font-semibold text-slate-900"><?= htmlspecialchars($server['name']) ?></span>
                     <span class="text-sm bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded-full"><?= htmlspecialchars($server['provider']) ?></span>
-                    <?php if ($server['cpanel_api_token']): ?>
-                        <span class="text-sm bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded-full">cPanel কানেক্টেড</span>
+                    <span class="text-sm bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full"><?= $server['panel_type'] === 'plesk' ? 'Plesk' : 'cPanel' ?></span>
+                    <?php $panelConnected = $server['panel_type'] === 'plesk' ? (bool) $server['plesk_password'] : (bool) $server['cpanel_api_token']; ?>
+                    <?php if ($panelConnected): ?>
+                        <span class="text-sm bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded-full">কানেক্টেড</span>
                     <?php else: ?>
-                        <span class="text-sm bg-amber-50 text-amber-700 px-2 py-0.5 rounded-full">cPanel কনফিগার করা নেই</span>
+                        <span class="text-sm bg-amber-50 text-amber-700 px-2 py-0.5 rounded-full">কনফিগার করা নেই</span>
                     <?php endif; ?>
                 </div>
-                <div class="text-sm text-slate-400 mt-0.5"><?= htmlspecialchars($server['cpanel_host'] ?: 'হোস্ট সেট করা নেই') ?> · <?= count($serverSites) ?>টা সাইট</div>
+                <div class="text-sm text-slate-400 mt-0.5"><?= htmlspecialchars(($server['panel_type'] === 'plesk' ? $server['plesk_host'] : $server['cpanel_host']) ?: 'হোস্ট সেট করা নেই') ?> · <?= count($serverSites) ?>টা সাইট</div>
             </div>
             <div class="flex items-center gap-2">
                 <form method="post">
                     <input type="hidden" name="action" value="discover_domains">
                     <input type="hidden" name="server_id" value="<?= $server['id'] ?>">
-                    <button class="text-sm bg-indigo-600 text-white px-3 py-1.5 rounded-lg hover:bg-indigo-700">ডোমেইন খুঁজুন (cPanel)</button>
+                    <button class="text-sm bg-indigo-600 text-white px-3 py-1.5 rounded-lg hover:bg-indigo-700">ডোমেইন খুঁজুন</button>
                 </form>
                 <details class="relative">
                     <summary class="list-none text-sm text-slate-500 hover:text-slate-800 cursor-pointer px-2 py-1.5 border rounded-lg select-none">এডিট</summary>
-                    <form method="post" class="absolute right-0 mt-1 z-10 w-72 bg-white border border-slate-200 rounded-lg shadow-lg p-4 space-y-2">
+                    <form method="post" class="absolute right-0 mt-1 z-10 w-72 bg-white border border-slate-200 rounded-lg shadow-lg p-4 space-y-2" onchange="if(event.target.name==='panel_type'){this.querySelectorAll('.panel-cpanel').forEach(e=>e.classList.toggle('hidden', event.target.value!=='cpanel'));this.querySelectorAll('.panel-plesk').forEach(e=>e.classList.toggle('hidden', event.target.value!=='plesk'));}">
                         <input type="hidden" name="action" value="edit_server">
                         <input type="hidden" name="id" value="<?= $server['id'] ?>">
                         <input name="name" value="<?= htmlspecialchars($server['name']) ?>" class="w-full border rounded px-2 py-1.5 text-sm">
@@ -209,9 +260,16 @@ require __DIR__ . '/includes/layout_top.php';
                                 <option value="<?= $p ?>" <?= $server['provider'] === $p ? 'selected' : '' ?>><?= $p ?></option>
                             <?php endforeach; ?>
                         </select>
-                        <input name="cpanel_host" value="<?= htmlspecialchars($server['cpanel_host'] ?? '') ?>" placeholder="cPanel হোস্ট" class="w-full border rounded px-2 py-1.5 text-sm">
-                        <input name="cpanel_username" value="<?= htmlspecialchars($server['cpanel_username'] ?? '') ?>" placeholder="cPanel ইউজারনেম" class="w-full border rounded px-2 py-1.5 text-sm">
-                        <input type="password" name="cpanel_api_token" placeholder="<?= $server['cpanel_api_token'] ? 'নতুন token (খালি রাখলে আগেরটাই থাকবে)' : 'API token' ?>" autocomplete="new-password" class="w-full border rounded px-2 py-1.5 text-sm">
+                        <select name="panel_type" class="w-full border rounded px-2 py-1.5 text-sm">
+                            <option value="cpanel" <?= $server['panel_type'] !== 'plesk' ? 'selected' : '' ?>>cPanel</option>
+                            <option value="plesk" <?= $server['panel_type'] === 'plesk' ? 'selected' : '' ?>>Plesk</option>
+                        </select>
+                        <input name="cpanel_host" value="<?= htmlspecialchars($server['cpanel_host'] ?? '') ?>" placeholder="cPanel হোস্ট" class="w-full border rounded px-2 py-1.5 text-sm panel-cpanel <?= $server['panel_type'] === 'plesk' ? 'hidden' : '' ?>">
+                        <input name="cpanel_username" value="<?= htmlspecialchars($server['cpanel_username'] ?? '') ?>" placeholder="cPanel ইউজারনেম" class="w-full border rounded px-2 py-1.5 text-sm panel-cpanel <?= $server['panel_type'] === 'plesk' ? 'hidden' : '' ?>">
+                        <input type="password" name="cpanel_api_token" placeholder="<?= $server['cpanel_api_token'] ? 'নতুন token (খালি রাখলে আগেরটাই থাকবে)' : 'API token' ?>" autocomplete="new-password" class="w-full border rounded px-2 py-1.5 text-sm panel-cpanel <?= $server['panel_type'] === 'plesk' ? 'hidden' : '' ?>">
+                        <input name="plesk_host" value="<?= htmlspecialchars($server['plesk_host'] ?? '') ?>" placeholder="Plesk হোস্ট" class="w-full border rounded px-2 py-1.5 text-sm panel-plesk <?= $server['panel_type'] !== 'plesk' ? 'hidden' : '' ?>">
+                        <input name="plesk_username" value="<?= htmlspecialchars($server['plesk_username'] ?? '') ?>" placeholder="Plesk ইউজারনেম" class="w-full border rounded px-2 py-1.5 text-sm panel-plesk <?= $server['panel_type'] !== 'plesk' ? 'hidden' : '' ?>">
+                        <input type="password" name="plesk_password" placeholder="<?= $server['plesk_password'] ? 'নতুন পাসওয়ার্ড (খালি রাখলে আগেরটাই থাকবে)' : 'Plesk পাসওয়ার্ড' ?>" autocomplete="new-password" class="w-full border rounded px-2 py-1.5 text-sm panel-plesk <?= $server['panel_type'] !== 'plesk' ? 'hidden' : '' ?>">
                         <button class="w-full bg-indigo-600 text-white rounded px-2 py-1.5 text-sm hover:bg-indigo-700">সেভ করুন</button>
                     </form>
                 </details>
@@ -230,7 +288,19 @@ require __DIR__ . '/includes/layout_top.php';
                 <?php elseif (empty($discoverResult['domains'])): ?>
                     <div class="text-sm text-slate-500">এই অ্যাকাউন্টে কোনো ডোমেইন পাওয়া যায়নি।</div>
                 <?php else: ?>
-                    <div class="text-sm text-slate-500 mb-2">cPanel থেকে পাওয়া ডোমেইন — যেগুলো মনিটর করতে চান, "যোগ করুন" চাপুন:</div>
+                    <?php
+                        $notAddedCount = count(array_filter($discoverResult['domains'], fn($d) => !in_array(strtolower($d['domain']), array_map(fn($s) => strtolower(parse_url($s['url'], PHP_URL_HOST) ?: ''), $serverSites), true)));
+                    ?>
+                    <div class="flex items-center justify-between mb-2">
+                        <div class="text-sm text-slate-500">ডোমেইন থেকে পাওয়া তালিকা — যেগুলো মনিটর করতে চান, "যোগ করুন" চাপুন:</div>
+                        <?php if ($notAddedCount > 0): ?>
+                            <form method="post" onsubmit="return confirm('<?= $notAddedCount ?>টা ডোমেইনই একসাথে সাইট হিসেবে যোগ করতে চান? পরে অপ্রয়োজনীয়গুলো মুছে/বন্ধ করে দিতে পারবেন।');">
+                                <input type="hidden" name="action" value="add_all_domains">
+                                <input type="hidden" name="server_id" value="<?= $server['id'] ?>">
+                                <button class="text-sm bg-emerald-600 text-white px-3 py-1 rounded-lg hover:bg-emerald-700">সব <?= $notAddedCount ?>টা একসাথে যোগ করুন</button>
+                            </form>
+                        <?php endif; ?>
+                    </div>
                     <div class="space-y-1">
                         <?php foreach ($discoverResult['domains'] as $d): ?>
                             <?php $already = in_array(strtolower($d['domain']), array_map(fn($s) => strtolower(parse_url($s['url'], PHP_URL_HOST) ?: ''), $serverSites), true); ?>

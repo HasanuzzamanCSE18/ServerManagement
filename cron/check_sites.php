@@ -2,6 +2,7 @@
 
 require_once __DIR__ . '/../includes/functions.php';
 require_once __DIR__ . '/../includes/telegram.php';
+require_once __DIR__ . '/../includes/mailer.php';
 
 $sites = get_db()->query(sites_select_sql() . ' WHERE sites.is_active = 1')->fetchAll();
 
@@ -39,4 +40,5 @@ foreach ($sites as $site) {
 if (!empty($alerts)) {
     $message = "⚠️ Site Monitor Alert\n\n" . implode("\n\n", $alerts);
     telegram_send($message);
+    send_alert_email('⚠️ Site Monitor Alert', nl2br($message));
 }

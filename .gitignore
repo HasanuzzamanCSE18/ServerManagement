@@ -2,3 +2,4 @@
 /config/config.php
 /cron/logs/*.log
 /database/backups/
+/.secrets/

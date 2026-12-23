@@ -3,9 +3,11 @@
 require_once __DIR__ . '/includes/auth.php';
 require_login();
 require_once __DIR__ . '/includes/telegram.php';
+require_once __DIR__ . '/includes/mailer.php';
 
 $saved = false;
 $testResult = null;
+$testEmailResult = null;
 $passwordError = null;
 $passwordSaved = false;
 
@@ -21,9 +23,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         set_setting('hosting_renewal_warn_days', (string)(int)($_POST['hosting_renewal_warn_days'] ?? 14));
         set_setting('magento_latest_version', trim($_POST['magento_latest_version'] ?? ''));
         set_setting('google_safe_browsing_api_key', trim($_POST['google_safe_browsing_api_key'] ?? ''));
+        set_setting('smtp_host', trim($_POST['smtp_host'] ?? ''));
+        set_setting('smtp_port', (string)(int)($_POST['smtp_port'] ?? 587));
+        set_setting('smtp_encryption', in_array($_POST['smtp_encryption'] ?? 'tls', ['tls', 'ssl', 'none'], true) ? $_POST['smtp_encryption'] : 'tls');
+        set_setting('smtp_username', trim($_POST['smtp_username'] ?? ''));
+        if (trim($_POST['smtp_password'] ?? '') !== '') {
+            set_setting('smtp_password', trim($_POST['smtp_password']));
+        }
+        set_setting('smtp_from_email', trim($_POST['smtp_from_email'] ?? ''));
+        set_setting('smtp_from_name', trim($_POST['smtp_from_name'] ?? 'Server Management'));
+        set_setting('alert_email_to', trim($_POST['alert_email_to'] ?? ''));
         $saved = true;
     } elseif ($action === 'test_telegram') {
         $testResult = telegram_send('✅ ServerManagement থেকে টেস্ট মেসেজ। Telegram নোটিফিকেশন ঠিকভাবে কাজ করছে।');
+    } elseif ($action === 'test_email') {
+        $testEmailResult = send_alert_email('✅ ServerManagement টেস্ট ইমেইল', 'ServerManagement থেকে টেস্ট ইমেইল। SMTP ঠিকভাবে কাজ করছে।');
     } elseif ($action === 'change_password') {
         $currentPassword = (string) ($_POST['current_password'] ?? '');
         $newPassword = (string) ($_POST['new_password'] ?? '');
@@ -56,6 +70,14 @@ $domainWarnVal = get_setting('domain_warn_days', '30');
 $hostingWarnVal = get_setting('hosting_renewal_warn_days', '14');
 $magentoLatestVal = get_setting('magento_latest_version', '');
 $safeBrowsingKeyVal = get_setting('google_safe_browsing_api_key', '');
+$smtpHostVal = get_setting('smtp_host', '');
+$smtpPortVal = get_setting('smtp_port', '587');
+$smtpEncryptionVal = get_setting('smtp_encryption', 'tls');
+$smtpUsernameVal = get_setting('smtp_username', '');
+$smtpPasswordVal = get_setting('smtp_password', '');
+$smtpFromEmailVal = get_setting('smtp_from_email', '');
+$smtpFromNameVal = get_setting('smtp_from_name', 'Server Management');
+$alertEmailToVal = get_setting('alert_email_to', '');
 
 require __DIR__ . '/includes/layout_top.php';
 ?>
@@ -120,6 +142,68 @@ require __DIR__ . '/includes/layout_top.php';
         <div class="mt-6 text-sm text-slate-500 leading-relaxed">
             <p class="font-semibold mb-1">Telegram Bot Token কীভাবে পাবেন:</p>
             <p>Telegram-এ <b>@BotFather</b> কে মেসেজ দিয়ে <code>/newbot</code> কমান্ড চালান, bot token পেয়ে যাবেন। Chat ID পেতে <b>@userinfobot</b> কে মেসেজ দিন।</p>
+        </div>
+    </div>
+
+    <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 mt-6">
+        <h2 class="font-semibold text-lg mb-4">ইমেইল অ্যালার্ট (SMTP)</h2>
+
+        <?php if ($testEmailResult !== null): ?>
+            <div class="<?= $testEmailResult ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700' ?> text-sm p-2 rounded mb-4">
+                <?= $testEmailResult ? 'টেস্ট ইমেইল পাঠানো হয়েছে, ইনবক্স চেক করুন।' : 'টেস্ট ইমেইল পাঠানো যায়নি। SMTP তথ্য চেক করুন (সার্ভারের error_log-এও বিস্তারিত কারণ পাবেন)।' ?>
+            </div>
+        <?php endif; ?>
+
+        <form method="post" class="space-y-4">
+            <input type="hidden" name="action" value="save">
+            <div class="grid sm:grid-cols-2 gap-3">
+                <div class="sm:col-span-2">
+                    <label class="block text-sm text-slate-500 mb-1">SMTP হোস্ট</label>
+                    <input name="smtp_host" value="<?= htmlspecialchars($smtpHostVal) ?>" placeholder="smtp.gmail.com" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono">
+                </div>
+                <div>
+                    <label class="block text-sm text-slate-500 mb-1">পোর্ট</label>
+                    <input type="number" name="smtp_port" value="<?= htmlspecialchars($smtpPortVal) ?>" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+                </div>
+                <div>
+                    <label class="block text-sm text-slate-500 mb-1">এনক্রিপশন</label>
+                    <select name="smtp_encryption" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+                        <?php foreach (['tls' => 'TLS/STARTTLS (587)', 'ssl' => 'SSL (465)', 'none' => 'কোনোটাই না'] as $val => $label): ?>
+                            <option value="<?= $val ?>" <?= $smtpEncryptionVal === $val ? 'selected' : '' ?>><?= $label ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-sm text-slate-500 mb-1">SMTP ইউজারনেম</label>
+                    <input name="smtp_username" value="<?= htmlspecialchars($smtpUsernameVal) ?>" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+                </div>
+                <div>
+                    <label class="block text-sm text-slate-500 mb-1">SMTP পাসওয়ার্ড</label>
+                    <input type="password" name="smtp_password" placeholder="<?= $smtpPasswordVal ? 'নতুন পাসওয়ার্ড (খালি রাখলে আগেরটাই থাকবে)' : 'পাসওয়ার্ড / app password' ?>" autocomplete="new-password" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+                </div>
+                <div>
+                    <label class="block text-sm text-slate-500 mb-1">From ইমেইল</label>
+                    <input name="smtp_from_email" value="<?= htmlspecialchars($smtpFromEmailVal) ?>" placeholder="alerts@example.com" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+                </div>
+                <div>
+                    <label class="block text-sm text-slate-500 mb-1">From নাম</label>
+                    <input name="smtp_from_name" value="<?= htmlspecialchars($smtpFromNameVal) ?>" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+                </div>
+                <div class="sm:col-span-2">
+                    <label class="block text-sm text-slate-500 mb-1">অ্যালার্ট পাঠানোর ইমেইল ঠিকানা</label>
+                    <input type="email" name="alert_email_to" value="<?= htmlspecialchars($alertEmailToVal) ?>" placeholder="you@example.com" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+                </div>
+            </div>
+            <button class="bg-indigo-600 text-white rounded px-4 py-2 text-sm font-medium hover:bg-indigo-700">সেভ করুন</button>
+        </form>
+
+        <form method="post" class="mt-3">
+            <input type="hidden" name="action" value="test_email">
+            <button class="border border-indigo-600 text-indigo-600 rounded-lg px-4 py-2 text-sm font-medium hover:bg-indigo-50">টেস্ট ইমেইল পাঠান</button>
+        </form>
+
+        <div class="mt-6 text-sm text-slate-500 leading-relaxed">
+            <p>Gmail ব্যবহার করলে সাধারণ পাসওয়ার্ড কাজ করবে না — Google অ্যাকাউন্টে 2-Step Verification চালু করে একটা <a href="https://myaccount.google.com/apppasswords" target="_blank" class="text-indigo-600 underline">App Password</a> বানিয়ে সেটা এখানে বসান। হোস্ট: <code>smtp.gmail.com</code>, পোর্ট: <code>587</code>, এনক্রিপশন: TLS।</p>
         </div>
     </div>
 

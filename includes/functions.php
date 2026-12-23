@@ -1,16 +1,19 @@
 <?php
 
 require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/plesk.php';
 
 /**
  * Base SELECT for a site row joined with the server (hosting account) it
- * belongs to — every query that needs a site's provider name or cPanel
+ * belongs to — every query that needs a site's provider name or cPanel/Plesk
  * credentials should start from this, rather than querying `sites` alone.
  */
 function sites_select_sql(): string
 {
     return 'SELECT sites.*, servers.name AS server_name, servers.provider AS provider,
-                    servers.cpanel_host, servers.cpanel_username, servers.cpanel_api_token
+                    servers.panel_type,
+                    servers.cpanel_host, servers.cpanel_username, servers.cpanel_api_token,
+                    servers.plesk_host, servers.plesk_username, servers.plesk_password
              FROM sites
              JOIN servers ON servers.id = sites.server_id';
 }
@@ -269,6 +272,26 @@ function cpanel_list_domains(string $host, string $username, string $apiToken): 
     }
 
     return ['ok' => true, 'error' => null, 'domains' => $domains];
+}
+
+/**
+ * Domain discovery, branched on panel_type — the one place both the
+ * "discover domains" and "add all domains" actions in sites.php should call,
+ * so cPanel vs Plesk handling never drifts apart between the two.
+ */
+function server_list_domains(array $server): array
+{
+    if (($server['panel_type'] ?? 'cpanel') === 'plesk') {
+        if (!empty($server['plesk_host']) && !empty($server['plesk_username']) && !empty($server['plesk_password'])) {
+            return plesk_list_domains($server['plesk_host'], $server['plesk_username'], $server['plesk_password']);
+        }
+        return ['ok' => false, 'error' => 'এই সার্ভারে Plesk হোস্ট/ইউজারনেম/পাসওয়ার্ড সেট করা নেই।', 'domains' => []];
+    }
+
+    if (!empty($server['cpanel_host']) && !empty($server['cpanel_username']) && !empty($server['cpanel_api_token'])) {
+        return cpanel_list_domains($server['cpanel_host'], $server['cpanel_username'], $server['cpanel_api_token']);
+    }
+    return ['ok' => false, 'error' => 'এই সার্ভারে cPanel হোস্ট/ইউজারনেম/API token সেট করা নেই।', 'domains' => []];
 }
 
 function cpanel_fetch_vhost_versions(string $host, string $username, string $apiToken): ?array
@@ -801,8 +824,18 @@ function run_site_check(array $site): array
         $checkData['magento_version'] = $cmsInfo['version'] ?? magento_version_check($site['url']);
     }
 
-    if (!empty($site['cpanel_host']) && !empty($site['cpanel_username']) && !empty($site['cpanel_api_token'])) {
-        $domainForLookup = parse_url($site['url'], PHP_URL_HOST) ?: $site['url'];
+    $domainForLookup = parse_url($site['url'], PHP_URL_HOST) ?: $site['url'];
+
+    if (($site['panel_type'] ?? 'cpanel') === 'plesk') {
+        if (!empty($site['plesk_host']) && !empty($site['plesk_username']) && !empty($site['plesk_password'])) {
+            $checkData['php_version'] = plesk_get_php_version(
+                $site['plesk_host'],
+                $site['plesk_username'],
+                $site['plesk_password'],
+                $domainForLookup
+            );
+        }
+    } elseif (!empty($site['cpanel_host']) && !empty($site['cpanel_username']) && !empty($site['cpanel_api_token'])) {
         $checkData['php_version'] = cpanel_get_php_version(
             $site['cpanel_host'],
             $site['cpanel_username'],

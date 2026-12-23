@@ -83,9 +83,9 @@ require __DIR__ . '/includes/layout_top.php';
                 <div class="text-sm text-slate-400">গড় রেসপন্স টাইম</div>
                 <div class="text-base font-semibold text-slate-800"><?= $check['response_time_ms'] !== null ? (int)$check['response_time_ms'] . ' ms' : '-' ?></div>
             </div>
-            <?php if ($check['php_version'] || ($site['cpanel_api_token'] ?? null)): ?>
+            <?php if ($check['php_version'] || ($site['cpanel_api_token'] ?? null) || ($site['plesk_password'] ?? null)): ?>
             <div>
-                <div class="text-sm text-slate-400">PHP ভার্সন (cPanel)</div>
+                <div class="text-sm text-slate-400">PHP ভার্সন (<?= ($site['panel_type'] ?? 'cpanel') === 'plesk' ? 'Plesk' : 'cPanel' ?>)</div>
                 <?php $phpMajorMinor = $check['php_version'] ? implode('.', array_slice(explode('.', $check['php_version']), 0, 2)) : null; ?>
                 <div class="text-base font-semibold text-slate-800 <?= ($phpMajorMinor && in_array($phpMajorMinor, php_eol_versions(), true)) ? 'text-red-600' : '' ?>">
                     <?= $check['php_version'] ? 'PHP ' . htmlspecialchars($check['php_version']) : 'যাচাই করা যায়নি' ?>
