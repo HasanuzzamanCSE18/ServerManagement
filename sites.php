@@ -80,13 +80,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $existingStmt->fetchAll()
             );
 
-            $insertStmt = $db->prepare('INSERT INTO sites (server_id, name, url, cms) VALUES (?, ?, ?, \'unknown\')');
+            $insertStmt = $db->prepare('INSERT INTO sites (server_id, name, url, cms, domain_type) VALUES (?, ?, ?, \'unknown\', ?)');
             foreach ($result['domains'] as $d) {
                 if (in_array(strtolower($d['domain']), $existingHosts, true)) {
                     continue;
                 }
                 $url = 'https://' . $d['domain'];
-                $insertStmt->execute([$serverId, $d['domain'], $url]);
+                $insertStmt->execute([$serverId, $d['domain'], $url, $d['type'] ?? null]);
             }
         }
         header('Location: sites.php');
@@ -96,6 +96,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $domain = trim($_POST['domain'] ?? '');
         $name = trim($_POST['name'] ?? '') ?: $domain;
         $cms = trim($_POST['cms'] ?? 'unknown');
+        $domainType = trim($_POST['domain_type'] ?? '') ?: null;
 
         $checkStmt = $db->prepare('SELECT 1 FROM servers WHERE id = ?');
         $checkStmt->execute([$serverId]);
@@ -105,8 +106,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } else {
             $url = preg_match('~^https?://~i', $domain) ? $domain : 'https://' . $domain;
             $apiKey = $cms === 'WordPress' ? bin2hex(random_bytes(20)) : null;
-            $db->prepare('INSERT INTO sites (server_id, name, url, cms, api_key) VALUES (?, ?, ?, ?, ?)')
-                ->execute([$serverId, $name, $url, $cms, $apiKey]);
+            $db->prepare('INSERT INTO sites (server_id, name, url, cms, domain_type, api_key) VALUES (?, ?, ?, ?, ?, ?)')
+                ->execute([$serverId, $name, $url, $cms, $domainType, $apiKey]);
             header('Location: sites.php');
             exit;
         }
@@ -314,6 +315,7 @@ require __DIR__ . '/includes/layout_top.php';
                                         <input type="hidden" name="server_id" value="<?= $server['id'] ?>">
                                         <input type="hidden" name="domain" value="<?= htmlspecialchars($d['domain']) ?>">
                                         <input type="hidden" name="name" value="<?= htmlspecialchars($d['domain']) ?>">
+                                        <input type="hidden" name="domain_type" value="<?= htmlspecialchars($d['type']) ?>">
                                         <button class="text-sm text-indigo-600 hover:underline">যোগ করুন</button>
                                     </form>
                                 <?php endif; ?>

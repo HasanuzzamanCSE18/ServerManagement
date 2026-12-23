@@ -8,6 +8,7 @@ $sites = get_db()->query(sites_select_sql() . ' ORDER BY sites.name ASC')->fetch
 
 $rows = [];
 $summary = ['green' => 0, 'yellow' => 0, 'red' => 0, 'unchecked' => 0];
+$serverOptions = []; // id => name, for the filter dropdown
 
 foreach ($sites as $site) {
     $check = latest_check_for_site((int) $site['id']);
@@ -17,7 +18,11 @@ foreach ($sites as $site) {
     } else {
         $summary[$check['risk_level']]++;
     }
+    $serverOptions[$site['server_id']] = $site['server_name'];
 }
+asort($serverOptions);
+
+$domainTypeLabels = ['main' => 'মূল ডোমেইন', 'addon' => 'অ্যাডঅন', 'sub' => 'সাবডোমেইন', 'parked' => 'পার্কড'];
 
 require __DIR__ . '/includes/layout_top.php';
 ?>
@@ -28,33 +33,65 @@ require __DIR__ . '/includes/layout_top.php';
 </div>
 
 <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-    <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-4">
+    <button type="button" class="summary-card text-left bg-white rounded-xl shadow-sm border border-slate-200 p-4 hover:border-emerald-300" data-risk="green">
         <div class="flex items-center gap-2 text-sm text-slate-500"><span class="w-2 h-2 rounded-full bg-emerald-500"></span>নিরাপদ</div>
         <div class="text-3xl font-semibold text-slate-900 mt-1"><?= $summary['green'] ?></div>
-    </div>
-    <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-4">
+    </button>
+    <button type="button" class="summary-card text-left bg-white rounded-xl shadow-sm border border-slate-200 p-4 hover:border-amber-300" data-risk="yellow">
         <div class="flex items-center gap-2 text-sm text-slate-500"><span class="w-2 h-2 rounded-full bg-amber-500"></span>নজরে রাখুন</div>
         <div class="text-3xl font-semibold text-slate-900 mt-1"><?= $summary['yellow'] ?></div>
-    </div>
-    <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-4">
+    </button>
+    <button type="button" class="summary-card text-left bg-white rounded-xl shadow-sm border border-slate-200 p-4 hover:border-red-300" data-risk="red">
         <div class="flex items-center gap-2 text-sm text-slate-500"><span class="w-2 h-2 rounded-full bg-red-500"></span>সমস্যা</div>
         <div class="text-3xl font-semibold text-slate-900 mt-1"><?= $summary['red'] ?></div>
-    </div>
-    <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-4">
+    </button>
+    <button type="button" class="summary-card text-left bg-white rounded-xl shadow-sm border border-slate-200 p-4 hover:border-slate-400" data-risk="unchecked">
         <div class="flex items-center gap-2 text-sm text-slate-500"><span class="w-2 h-2 rounded-full bg-slate-300"></span>চেক হয়নি এখনো</div>
         <div class="text-3xl font-semibold text-slate-900 mt-1"><?= $summary['unchecked'] ?></div>
-    </div>
+    </button>
+</div>
+
+<div class="bg-white rounded-xl shadow-sm border border-slate-200 p-3 mb-6 flex flex-wrap items-center gap-2" id="filter-bar">
+    <span class="text-sm text-slate-500">ফিল্টার:</span>
+    <select id="filter-server" class="border rounded-lg px-2 py-1.5 text-sm">
+        <option value="">সব সার্ভার</option>
+        <?php foreach ($serverOptions as $sid => $sname): ?>
+            <option value="<?= $sid ?>"><?= htmlspecialchars($sname) ?></option>
+        <?php endforeach; ?>
+    </select>
+    <select id="filter-panel" class="border rounded-lg px-2 py-1.5 text-sm">
+        <option value="">সব প্যানেল</option>
+        <option value="cpanel">cPanel</option>
+        <option value="plesk">Plesk</option>
+    </select>
+    <select id="filter-domain-type" class="border rounded-lg px-2 py-1.5 text-sm">
+        <option value="">সব ডোমেইন টাইপ</option>
+        <?php foreach ($domainTypeLabels as $val => $label): ?>
+            <option value="<?= $val ?>"><?= $label ?></option>
+        <?php endforeach; ?>
+    </select>
+    <select id="filter-risk" class="border rounded-lg px-2 py-1.5 text-sm">
+        <option value="">সব ঝুঁকি স্তর</option>
+        <option value="red">শুধু সমস্যা (লাল)</option>
+        <option value="yellow">শুধু নজরে রাখুন (হলুদ)</option>
+        <option value="green">শুধু নিরাপদ</option>
+        <option value="unchecked">চেক হয়নি</option>
+    </select>
+    <button type="button" id="filter-reset" class="text-sm text-slate-500 hover:underline">রিসেট</button>
+    <span id="filter-count" class="text-sm text-slate-400 ml-auto"></span>
 </div>
 
 <div class="sm:hidden space-y-3 mb-6">
     <?php foreach ($rows as $row): $site = $row['site']; $check = $row['check']; ?>
         <?php
             $color = 'bg-slate-300';
+            $riskKey = 'unchecked';
             if ($check) {
                 $color = $check['risk_level'] === 'green' ? 'bg-emerald-500' : ($check['risk_level'] === 'yellow' ? 'bg-amber-500' : 'bg-red-500');
+                $riskKey = $check['risk_level'];
             }
         ?>
-        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-4">
+        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-4 filter-row" data-server="<?= $site['server_id'] ?>" data-panel="<?= htmlspecialchars($site['panel_type'] ?? 'cpanel') ?>" data-domain-type="<?= htmlspecialchars($site['domain_type'] ?? '') ?>" data-risk="<?= $riskKey ?>">
             <div class="flex items-start justify-between gap-2">
                 <div class="flex items-start gap-2">
                     <span class="inline-block w-2.5 h-2.5 rounded-full mt-1.5 shrink-0 <?= $color ?>"></span>
@@ -124,11 +161,13 @@ require __DIR__ . '/includes/layout_top.php';
         <?php foreach ($rows as $row): $site = $row['site']; $check = $row['check']; ?>
             <?php
                 $color = 'bg-slate-300';
+                $riskKey = 'unchecked';
                 if ($check) {
                     $color = $check['risk_level'] === 'green' ? 'bg-emerald-500' : ($check['risk_level'] === 'yellow' ? 'bg-amber-500' : 'bg-red-500');
+                    $riskKey = $check['risk_level'];
                 }
             ?>
-            <tr class="hover:bg-slate-50">
+            <tr class="hover:bg-slate-50 filter-row" data-server="<?= $site['server_id'] ?>" data-panel="<?= htmlspecialchars($site['panel_type'] ?? 'cpanel') ?>" data-domain-type="<?= htmlspecialchars($site['domain_type'] ?? '') ?>" data-risk="<?= $riskKey ?>">
                 <td class="px-2 py-3"><span class="inline-block w-2.5 h-2.5 rounded-full <?= $color ?>" title="<?= htmlspecialchars($check['risk_reason'] ?? '') ?>"></span></td>
                 <td class="px-2 py-3 font-medium">
                     <a href="<?= htmlspecialchars($site['url']) ?>" target="_blank" class="text-slate-800 hover:text-indigo-600">
@@ -200,5 +239,58 @@ require __DIR__ . '/includes/layout_top.php';
     </table>
     </div>
 </div>
+
+<script>
+(function () {
+    const serverSel = document.getElementById('filter-server');
+    const panelSel = document.getElementById('filter-panel');
+    const domainTypeSel = document.getElementById('filter-domain-type');
+    const riskSel = document.getElementById('filter-risk');
+    const resetBtn = document.getElementById('filter-reset');
+    const countEl = document.getElementById('filter-count');
+    const rows = document.querySelectorAll('.filter-row');
+    const summaryCards = document.querySelectorAll('.summary-card');
+
+    function applyFilters() {
+        const server = serverSel.value;
+        const panel = panelSel.value;
+        const domainType = domainTypeSel.value;
+        const risk = riskSel.value;
+        let visible = 0;
+
+        rows.forEach(function (row) {
+            const matches = (!server || row.dataset.server === server)
+                && (!panel || row.dataset.panel === panel)
+                && (!domainType || row.dataset.domainType === domainType)
+                && (!risk || row.dataset.risk === risk);
+            row.style.display = matches ? '' : 'none';
+            if (matches) visible++;
+        });
+
+        countEl.textContent = visible + ' / ' + rows.length + 'টা সাইট দেখানো হচ্ছে';
+    }
+
+    serverSel.addEventListener('change', applyFilters);
+    panelSel.addEventListener('change', applyFilters);
+    domainTypeSel.addEventListener('change', applyFilters);
+    riskSel.addEventListener('change', applyFilters);
+    resetBtn.addEventListener('click', function () {
+        serverSel.value = '';
+        panelSel.value = '';
+        domainTypeSel.value = '';
+        riskSel.value = '';
+        applyFilters();
+    });
+
+    summaryCards.forEach(function (card) {
+        card.addEventListener('click', function () {
+            riskSel.value = riskSel.value === card.dataset.risk ? '' : card.dataset.risk;
+            applyFilters();
+        });
+    });
+
+    applyFilters();
+})();
+</script>
 
 <?php require __DIR__ . '/includes/layout_bottom.php'; ?>

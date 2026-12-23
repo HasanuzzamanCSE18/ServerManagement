@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS sites (
     name VARCHAR(150) NOT NULL,
     url VARCHAR(255) NOT NULL,
     cms VARCHAR(50) NOT NULL DEFAULT 'unknown',
+    domain_type VARCHAR(20) DEFAULT NULL,
     api_key VARCHAR(100) DEFAULT NULL,
     hosting_renewal_date DATE DEFAULT NULL,
     notes TEXT,
