@@ -190,8 +190,8 @@ require __DIR__ . '/includes/layout_top.php';
                     <input name="smtp_from_name" value="<?= htmlspecialchars($smtpFromNameVal) ?>" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
                 </div>
                 <div class="sm:col-span-2">
-                    <label class="block text-sm text-slate-500 mb-1">অ্যালার্ট পাঠানোর ইমেইল ঠিকানা</label>
-                    <input type="email" name="alert_email_to" value="<?= htmlspecialchars($alertEmailToVal) ?>" placeholder="you@example.com" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+                    <label class="block text-sm text-slate-500 mb-1">অ্যালার্ট পাঠানোর ইমেইল ঠিকানা (একাধিক হলে কমা দিয়ে আলাদা করুন)</label>
+                    <input type="text" name="alert_email_to" value="<?= htmlspecialchars($alertEmailToVal) ?>" placeholder="you@example.com, teammate@example.com" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
                 </div>
             </div>
             <button class="bg-indigo-600 text-white rounded px-4 py-2 text-sm font-medium hover:bg-indigo-700">সেভ করুন</button>

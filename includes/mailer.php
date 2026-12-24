@@ -16,10 +16,15 @@ function smtp_send(
     string $password,
     string $fromEmail,
     string $fromName,
-    string $toEmail,
+    string $toEmail, // one address, or several separated by commas
     string $subject,
     string $htmlBody
 ): array {
+    $recipients = array_filter(array_map('trim', explode(',', $toEmail)));
+    if (empty($recipients)) {
+        return ['ok' => false, 'error' => 'কোনো প্রাপকের ইমেইল দেওয়া হয়নি।'];
+    }
+
     $remote = ($encryption === 'ssl' ? 'ssl://' : '') . $host . ':' . $port;
     $socket = @stream_socket_client($remote, $errno, $errstr, 15);
     if (!$socket) {
@@ -98,11 +103,13 @@ function smtp_send(
         return ['ok' => false, 'error' => 'MAIL FROM প্রত্যাখ্যাত: ' . trim($resp)];
     }
 
-    $write("RCPT TO:<{$toEmail}>");
-    $resp = $read();
-    if (!$expect($resp, '250') && !$expect($resp, '251')) {
-        fclose($socket);
-        return ['ok' => false, 'error' => 'RCPT TO প্রত্যাখ্যাত: ' . trim($resp)];
+    foreach ($recipients as $recipient) {
+        $write("RCPT TO:<{$recipient}>");
+        $resp = $read();
+        if (!$expect($resp, '250') && !$expect($resp, '251')) {
+            fclose($socket);
+            return ['ok' => false, 'error' => "RCPT TO প্রত্যাখ্যাত ({$recipient}): " . trim($resp)];
+        }
     }
 
     $write('DATA');
@@ -115,7 +122,7 @@ function smtp_send(
     $encodedSubject = '=?UTF-8?B?' . base64_encode($subject) . '?=';
     $headers = [
         'From: ' . ($fromName !== '' ? "{$fromName} <{$fromEmail}>" : $fromEmail),
-        'To: ' . $toEmail,
+        'To: ' . implode(', ', $recipients),
         'Subject: ' . $encodedSubject,
         'MIME-Version: 1.0',
         'Content-Type: text/html; charset=UTF-8',
