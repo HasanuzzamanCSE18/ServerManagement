@@ -6,9 +6,13 @@ $loggedInUser = current_user();
 
 $navItems = [
     'index.php' => ['label' => 'ড্যাশবোর্ড', 'icon' => '📊'],
-    'sites.php' => ['label' => 'সার্ভার ও সাইট', 'icon' => '🖥️'],
-    'settings.php' => ['label' => 'সেটিংস', 'icon' => '⚙️'],
 ];
+if (is_admin()) {
+    $navItems['sites.php'] = ['label' => 'সার্ভার ও সাইট', 'icon' => '🖥️'];
+    $navItems['users.php'] = ['label' => 'ইউজার ম্যানেজমেন্ট', 'icon' => '👥'];
+    $navItems['settings.php'] = ['label' => 'সেটিংস', 'icon' => '⚙️'];
+}
+$navItems['account.php'] = ['label' => 'আমার অ্যাকাউন্ট', 'icon' => '🔑'];
 ?>
 <!DOCTYPE html>
 <html lang="bn">

@@ -6,6 +6,14 @@ require_once __DIR__ . '/includes/functions.php';
 
 $sites = get_db()->query(sites_select_sql() . ' ORDER BY sites.name ASC')->fetchAll();
 
+if (!is_admin()) {
+    $allowedSiteIds = assigned_site_ids((int) current_user()['id']);
+    $sites = array_values(array_filter(
+        $sites,
+        fn($site) => in_array((int) $site['id'], $allowedSiteIds, true)
+    ));
+}
+
 $rows = [];
 $summary = ['green' => 0, 'yellow' => 0, 'red' => 0, 'unchecked' => 0];
 $serverOptions = []; // id => name, for the filter dropdown

@@ -294,6 +294,16 @@ function server_list_domains(array $server): array
     return ['ok' => false, 'error' => 'এই সার্ভারে cPanel হোস্ট/ইউজারনেম/API token সেট করা নেই।', 'domains' => []];
 }
 
+/**
+ * Site ids a staff user has been assigned responsibility for.
+ */
+function assigned_site_ids(int $userId): array
+{
+    $stmt = get_db()->prepare('SELECT site_id FROM user_sites WHERE user_id = ?');
+    $stmt->execute([$userId]);
+    return array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
+}
+
 function cpanel_fetch_vhost_versions(string $host, string $username, string $apiToken): ?array
 {
     $url = 'https://' . rtrim($host, '/') . ':2083/execute/LangPHP/php_get_vhost_versions';

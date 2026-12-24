@@ -15,6 +15,11 @@ if (!$site) {
     exit;
 }
 
+if (!is_admin() && !in_array($siteId, assigned_site_ids((int) current_user()['id']), true)) {
+    header('Location: index.php');
+    exit;
+}
+
 $check = latest_check_for_site($siteId);
 $details = ($check && $check['wp_details_json']) ? json_decode($check['wp_details_json'], true) : null;
 $history = check_history_for_site($siteId, 30);

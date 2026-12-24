@@ -1,7 +1,7 @@
 <?php
 
 require_once __DIR__ . '/includes/auth.php';
-require_login();
+require_admin();
 require_once __DIR__ . '/includes/telegram.php';
 require_once __DIR__ . '/includes/mailer.php';
 
@@ -9,8 +9,6 @@ $generalSaved = false;
 $emailSaved = false;
 $testResult = null;
 $testEmailResult = null;
-$passwordError = null;
-$passwordSaved = false;
 $action = $_POST['action'] ?? '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -40,27 +38,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $testResult = telegram_send('✅ ServerManagement থেকে টেস্ট মেসেজ। Telegram নোটিফিকেশন ঠিকভাবে কাজ করছে।');
     } elseif ($action === 'test_email') {
         $testEmailResult = send_alert_email('✅ ServerManagement টেস্ট ইমেইল', 'ServerManagement থেকে টেস্ট ইমেইল। SMTP ঠিকভাবে কাজ করছে।');
-    } elseif ($action === 'change_password') {
-        $currentPassword = (string) ($_POST['current_password'] ?? '');
-        $newPassword = (string) ($_POST['new_password'] ?? '');
-        $confirmPassword = (string) ($_POST['confirm_password'] ?? '');
-
-        $user = current_user();
-        $stmt = get_db()->prepare('SELECT * FROM users WHERE id = ?');
-        $stmt->execute([$user['id']]);
-        $userRow = $stmt->fetch();
-
-        if (!$userRow || !password_verify($currentPassword, $userRow['password_hash'])) {
-            $passwordError = 'বর্তমান পাসওয়ার্ড ভুল।';
-        } elseif (strlen($newPassword) < 8) {
-            $passwordError = 'নতুন পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে।';
-        } elseif ($newPassword !== $confirmPassword) {
-            $passwordError = 'নতুন পাসওয়ার্ড ও কনফার্ম পাসওয়ার্ড মিলছে না।';
-        } else {
-            $newHash = password_hash($newPassword, PASSWORD_DEFAULT);
-            get_db()->prepare('UPDATE users SET password_hash = ? WHERE id = ?')->execute([$newHash, $user['id']]);
-            $passwordSaved = true;
-        }
     }
 }
 
@@ -84,8 +61,6 @@ $alertEmailToVal = get_setting('alert_email_to', '');
 $activeTab = 'general';
 if (in_array($action, ['save_email', 'test_email'], true)) {
     $activeTab = 'email';
-} elseif ($action === 'change_password') {
-    $activeTab = 'password';
 }
 
 require __DIR__ . '/includes/layout_top.php';
@@ -95,7 +70,6 @@ require __DIR__ . '/includes/layout_top.php';
     <div class="flex gap-2 mb-6 border-b border-slate-200">
         <button type="button" class="settings-tab-btn px-4 py-2 text-sm font-medium border-b-2 -mb-px" data-tab="general">সাধারণ ও Telegram</button>
         <button type="button" class="settings-tab-btn px-4 py-2 text-sm font-medium border-b-2 -mb-px" data-tab="email">ইমেইল অ্যালার্ট (SMTP)</button>
-        <button type="button" class="settings-tab-btn px-4 py-2 text-sm font-medium border-b-2 -mb-px" data-tab="password">পাসওয়ার্ড পরিবর্তন</button>
     </div>
 
     <div class="settings-tab-panel" data-tab="general">
@@ -226,36 +200,6 @@ require __DIR__ . '/includes/layout_top.php';
         <div class="mt-6 text-sm text-slate-500 leading-relaxed">
             <p>Gmail ব্যবহার করলে সাধারণ পাসওয়ার্ড কাজ করবে না — Google অ্যাকাউন্টে 2-Step Verification চালু করে একটা <a href="https://myaccount.google.com/apppasswords" target="_blank" class="text-indigo-600 underline">App Password</a> বানিয়ে সেটা এখানে বসান। হোস্ট: <code>smtp.gmail.com</code>, পোর্ট: <code>587</code>, এনক্রিপশন: TLS।</p>
         </div>
-    </div>
-    </div>
-
-    <div class="settings-tab-panel" data-tab="password">
-    <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
-        <h2 class="font-semibold text-lg mb-4">পাসওয়ার্ড পরিবর্তন</h2>
-
-        <?php if ($passwordSaved): ?>
-            <div class="bg-emerald-50 text-emerald-700 text-sm p-2 rounded mb-4">পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে।</div>
-        <?php endif; ?>
-        <?php if ($passwordError): ?>
-            <div class="bg-red-50 text-red-600 text-sm p-2 rounded mb-4"><?= htmlspecialchars($passwordError) ?></div>
-        <?php endif; ?>
-
-        <form method="post" class="space-y-4">
-            <input type="hidden" name="action" value="change_password">
-            <div>
-                <label class="block text-sm text-slate-500 mb-1">বর্তমান পাসওয়ার্ড</label>
-                <input type="password" name="current_password" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
-            </div>
-            <div>
-                <label class="block text-sm text-slate-500 mb-1">নতুন পাসওয়ার্ড (কমপক্ষে ৮ অক্ষর)</label>
-                <input type="password" name="new_password" required minlength="8" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
-            </div>
-            <div>
-                <label class="block text-sm text-slate-500 mb-1">নতুন পাসওয়ার্ড আবার লিখুন</label>
-                <input type="password" name="confirm_password" required minlength="8" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
-            </div>
-            <button class="bg-indigo-600 text-white rounded px-4 py-2 text-sm font-medium hover:bg-indigo-700">পাসওয়ার্ড পরিবর্তন করুন</button>
-        </form>
     </div>
     </div>
 </div>

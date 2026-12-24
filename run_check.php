@@ -12,7 +12,7 @@ if ($siteId > 0) {
     $stmt = get_db()->prepare(sites_select_sql() . ' WHERE sites.id = ?');
     $stmt->execute([$siteId]);
     $site = $stmt->fetch();
-    if ($site) {
+    if ($site && (is_admin() || in_array($siteId, assigned_site_ids((int) current_user()['id']), true))) {
         $check = run_site_check($site);
         if ($check['risk_level'] !== 'green') {
             $emoji = $check['risk_level'] === 'red' ? '🔴' : '🟡';
