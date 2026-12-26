@@ -60,6 +60,7 @@ require __DIR__ . '/includes/layout_top.php';
 </div>
 
 <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-3 mb-6 flex flex-wrap items-center gap-2" id="filter-bar">
+    <input type="search" id="filter-search" placeholder="🔍 সাইটের নাম বা ডোমেইন খুঁজুন..." class="border rounded-lg px-3 py-1.5 text-sm w-full sm:w-64">
     <span class="text-sm text-slate-500">ফিল্টার:</span>
     <select id="filter-server" class="border rounded-lg px-2 py-1.5 text-sm">
         <option value="">সব সার্ভার</option>
@@ -112,7 +113,7 @@ require __DIR__ . '/includes/layout_top.php';
                 $riskKey = $check['risk_level'];
             }
         ?>
-        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-4 filter-row" data-server="<?= $site['server_id'] ?>" data-panel="<?= htmlspecialchars($site['panel_type'] ?? 'cpanel') ?>" data-domain-type="<?= htmlspecialchars($site['domain_type'] ?? '') ?>" data-risk="<?= $riskKey ?>">
+        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-4 filter-row" data-server="<?= $site['server_id'] ?>" data-panel="<?= htmlspecialchars($site['panel_type'] ?? 'cpanel') ?>" data-domain-type="<?= htmlspecialchars($site['domain_type'] ?? '') ?>" data-risk="<?= $riskKey ?>" data-search="<?= htmlspecialchars(mb_strtolower($site['name'] . ' ' . $site['url'] . ' ' . $site['server_name'])) ?>">
             <div class="flex items-start justify-between gap-2">
                 <div class="flex items-start gap-2">
                     <span class="inline-block w-2.5 h-2.5 rounded-full mt-1.5 shrink-0 <?= $color ?>"></span>
@@ -188,7 +189,7 @@ require __DIR__ . '/includes/layout_top.php';
                     $riskKey = $check['risk_level'];
                 }
             ?>
-            <tr class="hover:bg-slate-50 filter-row" data-server="<?= $site['server_id'] ?>" data-panel="<?= htmlspecialchars($site['panel_type'] ?? 'cpanel') ?>" data-domain-type="<?= htmlspecialchars($site['domain_type'] ?? '') ?>" data-risk="<?= $riskKey ?>">
+            <tr class="hover:bg-slate-50 filter-row" data-server="<?= $site['server_id'] ?>" data-panel="<?= htmlspecialchars($site['panel_type'] ?? 'cpanel') ?>" data-domain-type="<?= htmlspecialchars($site['domain_type'] ?? '') ?>" data-risk="<?= $riskKey ?>" data-search="<?= htmlspecialchars(mb_strtolower($site['name'] . ' ' . $site['url'] . ' ' . $site['server_name'])) ?>">
                 <td class="px-2 py-3"><span class="inline-block w-2.5 h-2.5 rounded-full <?= $color ?>" title="<?= htmlspecialchars($check['risk_reason'] ?? '') ?>"></span></td>
                 <td class="px-2 py-3 font-medium">
                     <a href="<?= htmlspecialchars($site['url']) ?>" target="_blank" class="text-slate-800 hover:text-indigo-600">
@@ -263,6 +264,7 @@ require __DIR__ . '/includes/layout_top.php';
 
 <script>
 (function () {
+    const searchInput = document.getElementById('filter-search');
     const serverSel = document.getElementById('filter-server');
     const panelSel = document.getElementById('filter-panel');
     const domainTypeSel = document.getElementById('filter-domain-type');
@@ -281,17 +283,18 @@ require __DIR__ . '/includes/layout_top.php';
 
     let currentPage = 1;
 
-    function matchesFilters(row, server, panel, domainType, risk) {
-        return (!server || row.dataset.server === server)
+    function matchesFilters(row, search, server, panel, domainType, risk) {
+        return (!search || row.dataset.search.includes(search))
+            && (!server || row.dataset.server === server)
             && (!panel || row.dataset.panel === panel)
             && (!domainType || row.dataset.domainType === domainType)
             && (!risk || row.dataset.risk === risk);
     }
 
-    function renderGroup(nodeList, server, panel, domainType, risk, pageSize, pageStart, pageEnd) {
+    function renderGroup(nodeList, search, server, panel, domainType, risk, pageSize, pageStart, pageEnd) {
         let matchedIndex = 0;
         nodeList.forEach(function (row) {
-            if (!matchesFilters(row, server, panel, domainType, risk)) {
+            if (!matchesFilters(row, search, server, panel, domainType, risk)) {
                 row.style.display = 'none';
                 return;
             }
@@ -303,6 +306,7 @@ require __DIR__ . '/includes/layout_top.php';
     }
 
     function render() {
+        const search = searchInput.value.trim().toLowerCase();
         const server = serverSel.value;
         const panel = panelSel.value;
         const domainType = domainTypeSel.value;
@@ -313,7 +317,7 @@ require __DIR__ . '/includes/layout_top.php';
         // current page can be clamped before either group is rendered.
         let totalMatched = 0;
         mobileRows.forEach(function (row) {
-            if (matchesFilters(row, server, panel, domainType, risk)) totalMatched++;
+            if (matchesFilters(row, search, server, panel, domainType, risk)) totalMatched++;
         });
 
         const totalPages = pageSize === Infinity ? 1 : Math.max(1, Math.ceil(totalMatched / pageSize));
@@ -323,14 +327,19 @@ require __DIR__ . '/includes/layout_top.php';
         const pageStart = (currentPage - 1) * pageSize;
         const pageEnd = currentPage * pageSize;
 
-        renderGroup(mobileRows, server, panel, domainType, risk, pageSize, pageStart, pageEnd);
-        renderGroup(desktopRows, server, panel, domainType, risk, pageSize, pageStart, pageEnd);
+        renderGroup(mobileRows, search, server, panel, domainType, risk, pageSize, pageStart, pageEnd);
+        renderGroup(desktopRows, search, server, panel, domainType, risk, pageSize, pageStart, pageEnd);
 
         countEl.textContent = totalMatched + ' / ' + mobileRows.length + 'টা সাইট পাওয়া গেছে';
         pageInfoEl.textContent = pageSize === Infinity ? '' : ('পেজ ' + currentPage + ' / ' + totalPages);
         prevBtn.disabled = currentPage <= 1;
         nextBtn.disabled = currentPage >= totalPages;
     }
+
+    searchInput.addEventListener('input', function () {
+        currentPage = 1;
+        render();
+    });
 
     [serverSel, panelSel, domainTypeSel, riskSel, pageSizeSel].forEach(function (el) {
         el.addEventListener('change', function () {
@@ -340,6 +349,7 @@ require __DIR__ . '/includes/layout_top.php';
     });
 
     resetBtn.addEventListener('click', function () {
+        searchInput.value = '';
         serverSel.value = '';
         panelSel.value = '';
         domainTypeSel.value = '';
