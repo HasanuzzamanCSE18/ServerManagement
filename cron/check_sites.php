@@ -23,8 +23,15 @@ foreach ($sites as $site) {
         // — otherwise every cron run would re-send the same alert.
         if (should_send_risk_alert($site, $check['risk_level'], $repeatHours)) {
             $emoji = $check['risk_level'] === 'red' ? '🔴' : '🟡';
-            $alerts[] = "{$emoji} <b>{$site['name']}</b> ({$site['url']})\n{$check['risk_reason']}";
+            $siteAlert = "{$emoji} <b>{$site['name']}</b> ({$site['url']})\n{$check['risk_reason']}";
+            $alerts[] = $siteAlert;
             mark_risk_alert_sent((int) $site['id'], $check['risk_level']);
+            notify_staff_for_site(
+                (int) $site['id'],
+                "⚠️ Site Monitor Alert\n\n{$siteAlert}",
+                "⚠️ {$site['name']} — Site Monitor Alert",
+                nl2br($siteAlert)
+            );
         }
     } else {
         clear_risk_alert_state((int) $site['id']);
@@ -42,8 +49,15 @@ foreach ($sites as $site) {
     }
     $daysLeft = (int) floor((strtotime($site['hosting_renewal_date']) - time()) / 86400);
     if ($daysLeft <= $hostingWarnDays && should_send_renewal_alert($site, $repeatHours)) {
-        $alerts[] = "🏷 <b>{$site['name']}</b> ({$site['url']})\nহোস্টিং রিনিউয়াল {$daysLeft} দিনের মধ্যে ({$site['hosting_renewal_date']})";
+        $renewalAlert = "🏷 <b>{$site['name']}</b> ({$site['url']})\nহোস্টিং রিনিউয়াল {$daysLeft} দিনের মধ্যে ({$site['hosting_renewal_date']})";
+        $alerts[] = $renewalAlert;
         mark_renewal_alert_sent((int) $site['id']);
+        notify_staff_for_site(
+            (int) $site['id'],
+            "⚠️ Site Monitor Alert\n\n{$renewalAlert}",
+            "🏷 {$site['name']} — হোস্টিং রিনিউয়াল",
+            nl2br($renewalAlert)
+        );
     }
 }
 

@@ -304,6 +304,42 @@ function assigned_site_ids(int $userId): array
     return array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
 }
 
+/**
+ * Staff assigned to this site who have at least one of their own alert
+ * contacts (Telegram chat id / email) configured — admins already get
+ * every alert via the global settings, so they're excluded here.
+ */
+function staff_contacts_for_site(int $siteId): array
+{
+    $stmt = get_db()->prepare(
+        "SELECT username, telegram_chat_id, notify_email
+         FROM users
+         JOIN user_sites ON user_sites.user_id = users.id
+         WHERE user_sites.site_id = ? AND users.role = 'staff'
+               AND (users.telegram_chat_id IS NOT NULL AND users.telegram_chat_id != ''
+                    OR users.notify_email IS NOT NULL AND users.notify_email != '')"
+    );
+    $stmt->execute([$siteId]);
+    return $stmt->fetchAll();
+}
+
+/**
+ * Send a site-specific alert to each staff member assigned to that site
+ * who has their own Telegram chat id / email configured — on top of (not
+ * instead of) the global admin Telegram/email alert for the same event.
+ */
+function notify_staff_for_site(int $siteId, string $telegramMessage, string $emailSubject, string $emailHtmlBody): void
+{
+    foreach (staff_contacts_for_site($siteId) as $contact) {
+        if (!empty($contact['telegram_chat_id'])) {
+            telegram_send($telegramMessage, $contact['telegram_chat_id']);
+        }
+        if (!empty($contact['notify_email'])) {
+            send_alert_email($emailSubject, $emailHtmlBody, $contact['notify_email']);
+        }
+    }
+}
+
 function cpanel_fetch_vhost_versions(string $host, string $username, string $apiToken): ?array
 {
     $url = 'https://' . rtrim($host, '/') . ':2083/execute/LangPHP/php_get_vhost_versions';

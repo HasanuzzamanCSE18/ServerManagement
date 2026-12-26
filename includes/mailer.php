@@ -152,10 +152,15 @@ function smtp_send(
  * Returns false silently (never throws) when SMTP isn't configured, so this
  * is safe to call unconditionally from cron.
  */
-function send_alert_email(string $subject, string $htmlBody): bool
+/**
+ * $toOverride lets a caller send to a specific address (e.g. one staff
+ * member's own notify_email) instead of the globally configured recipient
+ * list, while still using the same SMTP settings.
+ */
+function send_alert_email(string $subject, string $htmlBody, ?string $toOverride = null): bool
 {
     $host = get_setting('smtp_host', '');
-    $to = get_setting('alert_email_to', '');
+    $to = $toOverride !== null && $toOverride !== '' ? $toOverride : get_setting('alert_email_to', '');
 
     if ($host === '' || $to === '') {
         return false;

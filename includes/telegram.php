@@ -2,10 +2,15 @@
 
 require_once __DIR__ . '/db.php';
 
-function telegram_send(string $message): bool
+/**
+ * $chatIdOverride lets a caller send to a specific chat (e.g. one staff
+ * member's own Telegram) instead of the globally configured admin chat,
+ * while still using the same bot token.
+ */
+function telegram_send(string $message, ?string $chatIdOverride = null): bool
 {
     $token = get_setting('telegram_bot_token');
-    $chatId = get_setting('telegram_chat_id');
+    $chatId = $chatIdOverride !== null && $chatIdOverride !== '' ? $chatIdOverride : get_setting('telegram_chat_id');
 
     if ($token === '' || $chatId === '') {
         return false;

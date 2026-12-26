@@ -17,6 +17,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $password = (string) ($_POST['password'] ?? '');
         $role = in_array($_POST['role'] ?? 'staff', ['admin', 'staff'], true) ? $_POST['role'] : 'staff';
         $siteIds = array_map('intval', $_POST['site_ids'] ?? []);
+        $telegramChatId = trim($_POST['telegram_chat_id'] ?? '') ?: null;
+        $notifyEmail = trim($_POST['notify_email'] ?? '') ?: null;
 
         if ($username === '') {
             $error = 'ইউজারনেম দিতে হবে।';
@@ -29,8 +31,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $error = 'এই ইউজারনেম ইতিমধ্যে আছে।';
             } else {
                 $hash = password_hash($password, PASSWORD_DEFAULT);
-                $db->prepare('INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)')
-                    ->execute([$username, $hash, $role]);
+                $db->prepare('INSERT INTO users (username, password_hash, role, telegram_chat_id, notify_email) VALUES (?, ?, ?, ?, ?)')
+                    ->execute([$username, $hash, $role, $telegramChatId, $notifyEmail]);
                 $newUserId = (int) $db->lastInsertId();
 
                 if ($role === 'staff' && !empty($siteIds)) {
@@ -76,6 +78,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $success = 'পাসওয়ার্ড রিসেট হয়েছে।';
             log_activity('reset_password', "\"{$targetUsernameVal}\"-এর পাসওয়ার্ড রিসেট করা হয়েছে।", 'user', $userId);
         }
+    } elseif ($action === 'update_contact') {
+        $userId = (int) ($_POST['user_id'] ?? 0);
+        $telegramChatId = trim($_POST['telegram_chat_id'] ?? '') ?: null;
+        $notifyEmail = trim($_POST['notify_email'] ?? '') ?: null;
+
+        $targetUsername = $db->prepare('SELECT username FROM users WHERE id = ?');
+        $targetUsername->execute([$userId]);
+        $targetUsernameVal = $targetUsername->fetchColumn() ?: "#{$userId}";
+
+        $db->prepare('UPDATE users SET telegram_chat_id = ?, notify_email = ? WHERE id = ?')
+            ->execute([$telegramChatId, $notifyEmail, $userId]);
+        $success = 'অ্যালার্ট কন্ট্যাক্ট আপডেট হয়েছে।';
+        log_activity('update_contact', "\"{$targetUsernameVal}\"-এর অ্যালার্ট কন্ট্যাক্ট আপডেট করা হয়েছে।", 'user', $userId);
     } elseif ($action === 'delete_user') {
         $userId = (int) ($_POST['user_id'] ?? 0);
         $currentUserId = (int) current_user()['id'];
@@ -152,6 +167,17 @@ require __DIR__ . '/includes/layout_top.php';
                 </div>
             </div>
 
+            <div class="grid sm:grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-sm text-slate-500 mb-1">Telegram Chat ID (ঐচ্ছিক — নিজের অ্যালার্টের জন্য)</label>
+                    <input name="telegram_chat_id" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" placeholder="123456789">
+                </div>
+                <div>
+                    <label class="block text-sm text-slate-500 mb-1">নোটিফিকেশন ইমেইল (ঐচ্ছিক)</label>
+                    <input type="email" name="notify_email" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" placeholder="staff@example.com">
+                </div>
+            </div>
+
             <div id="create-site-picker">
                 <label class="block text-sm text-slate-500 mb-2">কোন সাইটগুলোর দায়িত্ব দিতে চান</label>
                 <div class="border border-slate-200 rounded-lg p-3 max-h-80 overflow-y-auto space-y-3">
@@ -191,11 +217,15 @@ require __DIR__ . '/includes/layout_top.php';
                             <?php if ($user['role'] === 'staff'): ?>
                                 <span class="text-xs text-slate-400"><?= count($assignedIds) ?>টা সাইটের দায়িত্বে</span>
                             <?php endif; ?>
+                            <?php if (!empty($user['telegram_chat_id']) || !empty($user['notify_email'])): ?>
+                                <span class="text-xs text-emerald-600">🔔 নিজস্ব অ্যালার্ট সেট করা আছে</span>
+                            <?php endif; ?>
                         </div>
                         <div class="flex items-center gap-3 text-sm">
                             <?php if ($user['role'] === 'staff'): ?>
                                 <a href="users.php?edit=<?= $user['id'] ?>#edit-<?= $user['id'] ?>" class="text-indigo-600 hover:underline">দায়িত্ব সম্পাদনা</a>
                             <?php endif; ?>
+                            <button type="button" class="text-indigo-600 hover:underline" onclick="document.getElementById('contact-<?= $user['id'] ?>').classList.toggle('hidden')">অ্যালার্ট কন্ট্যাক্ট</button>
                             <button type="button" class="text-indigo-600 hover:underline" onclick="document.getElementById('reset-pw-<?= $user['id'] ?>').classList.toggle('hidden')">পাসওয়ার্ড রিসেট</button>
                             <?php if ((int) $user['id'] !== (int) current_user()['id']): ?>
                                 <form method="post" onsubmit="return confirm('এই ইউজার ডিলিট করতে চান?');">
@@ -207,6 +237,15 @@ require __DIR__ . '/includes/layout_top.php';
                             <?php endif; ?>
                         </div>
                     </div>
+
+                    <form method="post" id="contact-<?= $user['id'] ?>" class="hidden mt-3 flex items-center gap-2 flex-wrap">
+                        <?= csrf_field() ?>
+                    <input type="hidden" name="action" value="update_contact">
+                        <input type="hidden" name="user_id" value="<?= $user['id'] ?>">
+                        <input name="telegram_chat_id" value="<?= htmlspecialchars($user['telegram_chat_id'] ?? '') ?>" placeholder="Telegram Chat ID" class="border border-slate-300 rounded-lg px-3 py-1.5 text-sm">
+                        <input type="email" name="notify_email" value="<?= htmlspecialchars($user['notify_email'] ?? '') ?>" placeholder="নোটিফিকেশন ইমেইল" class="border border-slate-300 rounded-lg px-3 py-1.5 text-sm">
+                        <button class="bg-indigo-600 text-white rounded px-3 py-1.5 text-sm font-medium hover:bg-indigo-700">সেভ</button>
+                    </form>
 
                     <form method="post" id="reset-pw-<?= $user['id'] ?>" class="hidden mt-3 flex items-center gap-2">
                         <?= csrf_field() ?>

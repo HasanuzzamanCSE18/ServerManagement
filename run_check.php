@@ -19,6 +19,7 @@ if ($siteId > 0) {
             $message = "{$emoji} <b>{$site['name']}</b> ({$site['url']})\n{$check['risk_reason']}";
             telegram_send($message);
             send_alert_email("⚠️ {$site['name']} — Site Monitor Alert", nl2br($message));
+            notify_staff_for_site((int) $siteId, $message, "⚠️ {$site['name']} — Site Monitor Alert", nl2br($message));
         }
     }
 }

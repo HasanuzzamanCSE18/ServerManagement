@@ -11,6 +11,7 @@ $actionLabels = [
     'create_user' => 'ইউজার তৈরি',
     'update_assignment' => 'সাইট দায়িত্ব আপডেট',
     'reset_password' => 'পাসওয়ার্ড রিসেট (অন্যের)',
+    'update_contact' => 'অ্যালার্ট কন্ট্যাক্ট আপডেট',
     'delete_user' => 'ইউজার ডিলিট',
     'change_own_password' => 'নিজের পাসওয়ার্ড পরিবর্তন',
     'add_server' => 'সার্ভার যোগ',
