@@ -31,9 +31,9 @@ $navItems['account.php'] = ['label' => 'আমার অ্যাকাউন্
     ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 9999px; }
 </style>
 </head>
-<body class="bg-slate-50 min-h-screen text-slate-800">
-<div class="flex min-h-screen">
-    <aside class="w-14 lg:w-60 shrink-0 bg-slate-900 text-slate-300 flex flex-col transition-all">
+<body class="bg-slate-50 text-slate-800 h-screen overflow-hidden">
+<div class="flex h-screen">
+    <aside class="w-14 lg:w-60 shrink-0 h-screen bg-slate-900 text-slate-300 flex flex-col transition-all overflow-y-auto">
         <div class="px-2 lg:px-5 py-5 flex items-center justify-center lg:justify-start gap-2 border-b border-slate-800">
             <span class="text-2xl">🛰️</span>
             <div class="hidden lg:block">
@@ -65,4 +65,4 @@ $navItems['account.php'] = ['label' => 'আমার অ্যাকাউন্
             </a>
         </div>
     </aside>
-    <main class="flex-1 min-w-0 px-3 sm:px-5 md:px-6 lg:px-8 py-5 md:py-8 w-full">
+    <main class="flex-1 min-w-0 h-screen overflow-y-auto px-3 sm:px-5 md:px-6 lg:px-8 py-5 md:py-8 w-full">
