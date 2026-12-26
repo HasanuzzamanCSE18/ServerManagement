@@ -85,3 +85,41 @@ function logout_user(): void
     $_SESSION = [];
     session_destroy();
 }
+
+/**
+ * Per-session CSRF token, generated once and reused for every form on
+ * this login session.
+ */
+function csrf_token(): string
+{
+    if (empty($_SESSION['csrf_token'])) {
+        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+    }
+    return $_SESSION['csrf_token'];
+}
+
+/**
+ * Hidden <input> carrying the CSRF token — echo this inside every
+ * method="post" form so verify_csrf() can check it on submit.
+ */
+function csrf_field(): string
+{
+    return '<input type="hidden" name="csrf_token" value="' . htmlspecialchars(csrf_token()) . '">';
+}
+
+/**
+ * Call at the top of every POST handler (before touching $_POST data) to
+ * reject requests that didn't carry this session's own CSRF token —
+ * e.g. a form submitted from another site on the admin's behalf.
+ */
+function verify_csrf(): void
+{
+    $token = $_POST['csrf_token'] ?? '';
+    if (!is_string($token) || $token === '' || !hash_equals($_SESSION['csrf_token'] ?? '', $token)) {
+        http_response_code(403);
+        echo '<!DOCTYPE html><html lang="bn"><body style="font-family:sans-serif;padding:2rem;">'
+            . '<p>সিকিউরিটি যাচাই ব্যর্থ হয়েছে (CSRF টোকেন মেলেনি)। আগের পেজে ফিরে গিয়ে আবার চেষ্টা করুন।</p>'
+            . '<p><a href="javascript:history.back()">ফিরে যান</a></p></body></html>';
+        exit;
+    }
+}

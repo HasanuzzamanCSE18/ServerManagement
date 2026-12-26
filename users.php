@@ -9,6 +9,7 @@ $error = null;
 $success = null;
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verify_csrf();
     $action = $_POST['action'] ?? '';
 
     if ($action === 'create_user') {
@@ -39,11 +40,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                 }
                 $success = "ইউজার \"{$username}\" তৈরি হয়েছে।";
+                log_activity('create_user', "ইউজার \"{$username}\" ({$role}) তৈরি করা হয়েছে।", 'user', $newUserId);
             }
         }
     } elseif ($action === 'update_assignment') {
         $userId = (int) ($_POST['user_id'] ?? 0);
         $siteIds = array_map('intval', $_POST['site_ids'] ?? []);
+
+        $targetUsername = $db->prepare('SELECT username FROM users WHERE id = ?');
+        $targetUsername->execute([$userId]);
+        $targetUsernameVal = $targetUsername->fetchColumn() ?: "#{$userId}";
 
         $db->prepare('DELETE FROM user_sites WHERE user_id = ?')->execute([$userId]);
         if (!empty($siteIds)) {
@@ -53,6 +59,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
         $success = 'দায়িত্ব আপডেট হয়েছে।';
+        log_activity('update_assignment', "\"{$targetUsernameVal}\"-এর সাইট দায়িত্ব আপডেট হয়েছে (" . count($siteIds) . "টা সাইট)।", 'user', $userId);
     } elseif ($action === 'reset_password') {
         $userId = (int) ($_POST['user_id'] ?? 0);
         $newPassword = (string) ($_POST['new_password'] ?? '');
@@ -60,9 +67,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (strlen($newPassword) < 8) {
             $error = 'পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে।';
         } else {
+            $targetUsername = $db->prepare('SELECT username FROM users WHERE id = ?');
+            $targetUsername->execute([$userId]);
+            $targetUsernameVal = $targetUsername->fetchColumn() ?: "#{$userId}";
+
             $hash = password_hash($newPassword, PASSWORD_DEFAULT);
             $db->prepare('UPDATE users SET password_hash = ? WHERE id = ?')->execute([$hash, $userId]);
             $success = 'পাসওয়ার্ড রিসেট হয়েছে।';
+            log_activity('reset_password', "\"{$targetUsernameVal}\"-এর পাসওয়ার্ড রিসেট করা হয়েছে।", 'user', $userId);
         }
     } elseif ($action === 'delete_user') {
         $userId = (int) ($_POST['user_id'] ?? 0);
@@ -72,15 +84,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $error = 'নিজের অ্যাকাউন্ট নিজে ডিলিট করা যাবে না।';
         } else {
             $adminCount = (int) $db->query("SELECT COUNT(*) FROM users WHERE role = 'admin'")->fetchColumn();
-            $targetRole = $db->prepare('SELECT role FROM users WHERE id = ?');
+            $targetRole = $db->prepare('SELECT role, username FROM users WHERE id = ?');
             $targetRole->execute([$userId]);
-            $targetRoleVal = $targetRole->fetchColumn();
+            $targetRow = $targetRole->fetch();
+            $targetRoleVal = $targetRow['role'] ?? null;
 
             if ($targetRoleVal === 'admin' && $adminCount <= 1) {
                 $error = 'শেষ অ্যাডমিন অ্যাকাউন্ট ডিলিট করা যাবে না।';
             } else {
                 $db->prepare('DELETE FROM users WHERE id = ?')->execute([$userId]);
                 $success = 'ইউজার ডিলিট হয়েছে।';
+                log_activity('delete_user', "ইউজার \"{$targetRow['username']}\" ডিলিট করা হয়েছে।", 'user', $userId);
             }
         }
     }
@@ -117,7 +131,8 @@ require __DIR__ . '/includes/layout_top.php';
     <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 mb-6">
         <h2 class="font-semibold text-lg mb-4">নতুন ইউজার তৈরি করুন</h2>
         <form method="post" class="space-y-4">
-            <input type="hidden" name="action" value="create_user">
+            <?= csrf_field() ?>
+                    <input type="hidden" name="action" value="create_user">
             <div class="grid sm:grid-cols-2 gap-3">
                 <div>
                     <label class="block text-sm text-slate-500 mb-1">ইউজারনেম</label>
@@ -184,7 +199,8 @@ require __DIR__ . '/includes/layout_top.php';
                             <button type="button" class="text-indigo-600 hover:underline" onclick="document.getElementById('reset-pw-<?= $user['id'] ?>').classList.toggle('hidden')">পাসওয়ার্ড রিসেট</button>
                             <?php if ((int) $user['id'] !== (int) current_user()['id']): ?>
                                 <form method="post" onsubmit="return confirm('এই ইউজার ডিলিট করতে চান?');">
-                                    <input type="hidden" name="action" value="delete_user">
+                                    <?= csrf_field() ?>
+                    <input type="hidden" name="action" value="delete_user">
                                     <input type="hidden" name="user_id" value="<?= $user['id'] ?>">
                                     <button class="text-red-600 hover:underline">ডিলিট</button>
                                 </form>
@@ -193,7 +209,8 @@ require __DIR__ . '/includes/layout_top.php';
                     </div>
 
                     <form method="post" id="reset-pw-<?= $user['id'] ?>" class="hidden mt-3 flex items-center gap-2">
-                        <input type="hidden" name="action" value="reset_password">
+                        <?= csrf_field() ?>
+                    <input type="hidden" name="action" value="reset_password">
                         <input type="hidden" name="user_id" value="<?= $user['id'] ?>">
                         <input type="password" name="new_password" placeholder="নতুন পাসওয়ার্ড (কমপক্ষে ৮ অক্ষর)" minlength="8" required class="border border-slate-300 rounded-lg px-3 py-1.5 text-sm">
                         <button class="bg-indigo-600 text-white rounded px-3 py-1.5 text-sm font-medium hover:bg-indigo-700">সেভ</button>
@@ -201,7 +218,8 @@ require __DIR__ . '/includes/layout_top.php';
 
                     <?php if ($isEditing): ?>
                         <form method="post" id="edit-<?= $user['id'] ?>" class="mt-4 border-t border-slate-100 pt-4">
-                            <input type="hidden" name="action" value="update_assignment">
+                            <?= csrf_field() ?>
+                    <input type="hidden" name="action" value="update_assignment">
                             <input type="hidden" name="user_id" value="<?= $user['id'] ?>">
                             <p class="text-sm text-slate-500 mb-2"><?= htmlspecialchars($user['username']) ?> — কোন সাইটের দায়িত্বে থাকবে</p>
                             <div class="border border-slate-200 rounded-lg p-3 max-h-80 overflow-y-auto space-y-3">

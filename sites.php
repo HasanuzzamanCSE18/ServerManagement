@@ -9,6 +9,7 @@ $error = null;
 $discoverResult = null; // ['server_id' => int, 'domains' => [...], 'error' => ?string]
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verify_csrf();
     $action = $_POST['action'] ?? '';
 
     if ($action === 'add_server') {
@@ -27,6 +28,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } else {
             $db->prepare('INSERT INTO servers (name, provider, panel_type, cpanel_host, cpanel_username, cpanel_api_token, plesk_host, plesk_username, plesk_password) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
                 ->execute([$name, $provider, $panelType, $cpanelHost ?: null, $cpanelUsername ?: null, $cpanelToken ?: null, $pleskHost ?: null, $pleskUsername ?: null, $pleskPassword ?: null]);
+            log_activity('add_server', "সার্ভার \"{$name}\" ({$provider}) যোগ করা হয়েছে।", 'server', (int) $db->lastInsertId());
             header('Location: sites.php');
             exit;
         }
@@ -49,11 +51,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $db->prepare('UPDATE servers SET name = ?, provider = ?, panel_type = ?, cpanel_host = ?, cpanel_username = ?, plesk_host = ?, plesk_username = ? WHERE id = ?')
                 ->execute([$name, $provider, $panelType, $cpanelHost ?: null, $cpanelUsername ?: null, $pleskHost ?: null, $pleskUsername ?: null, $id]);
         }
+        log_activity('edit_server', "সার্ভার \"{$name}\" এডিট করা হয়েছে।", 'server', $id);
         header('Location: sites.php');
         exit;
     } elseif ($action === 'delete_server') {
         $id = (int) ($_POST['id'] ?? 0);
+        $nameStmt = $db->prepare('SELECT name FROM servers WHERE id = ?');
+        $nameStmt->execute([$id]);
+        $serverName = $nameStmt->fetchColumn() ?: "#{$id}";
         $db->prepare('DELETE FROM servers WHERE id = ?')->execute([$id]);
+        log_activity('delete_server', "সার্ভার \"{$serverName}\" (ও এর অধীনের সব সাইট) ডিলিট করা হয়েছে।", 'server', $id);
         header('Location: sites.php');
         exit;
     } elseif ($action === 'discover_domains') {
@@ -81,12 +88,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             );
 
             $insertStmt = $db->prepare('INSERT INTO sites (server_id, name, url, cms, domain_type) VALUES (?, ?, ?, \'unknown\', ?)');
+            $addedCount = 0;
             foreach ($result['domains'] as $d) {
                 if (in_array(strtolower($d['domain']), $existingHosts, true)) {
                     continue;
                 }
                 $url = 'https://' . $d['domain'];
                 $insertStmt->execute([$serverId, $d['domain'], $url, $d['type'] ?? null]);
+                $addedCount++;
+            }
+            if ($addedCount > 0) {
+                log_activity('add_all_domains', "\"{$server['name']}\" সার্ভার থেকে {$addedCount}টা ডোমেইন একসাথে সাইট হিসেবে যোগ করা হয়েছে।", 'server', $serverId);
             }
         }
         header('Location: sites.php');
@@ -108,6 +120,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $apiKey = $cms === 'WordPress' ? bin2hex(random_bytes(20)) : null;
             $db->prepare('INSERT INTO sites (server_id, name, url, cms, domain_type, api_key) VALUES (?, ?, ?, ?, ?, ?)')
                 ->execute([$serverId, $name, $url, $cms, $domainType, $apiKey]);
+            log_activity('add_site', "সাইট \"{$name}\" ({$url}) যোগ করা হয়েছে।", 'site', (int) $db->lastInsertId());
             header('Location: sites.php');
             exit;
         }
@@ -122,28 +135,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $apiKey = bin2hex(random_bytes(20));
         }
         $db->prepare('UPDATE sites SET cms = ?, api_key = ? WHERE id = ?')->execute([$cms, $apiKey, $id]);
+        log_activity('set_cms', "সাইট #{$id}-এর CMS \"{$cms}\" সেট করা হয়েছে।", 'site', $id);
         header('Location: sites.php');
         exit;
     } elseif ($action === 'set_renewal') {
         $id = (int) ($_POST['id'] ?? 0);
         $renewalDate = trim($_POST['hosting_renewal_date'] ?? '');
         $db->prepare('UPDATE sites SET hosting_renewal_date = ? WHERE id = ?')->execute([$renewalDate !== '' ? $renewalDate : null, $id]);
+        log_activity('set_renewal', "সাইট #{$id}-এর হোস্টিং রিনিউয়াল ডেট সেট হয়েছে: " . ($renewalDate !== '' ? $renewalDate : 'খালি'), 'site', $id);
         header('Location: sites.php');
         exit;
     } elseif ($action === 'regenerate_key') {
         $id = (int) ($_POST['id'] ?? 0);
         $newKey = bin2hex(random_bytes(20));
         $db->prepare('UPDATE sites SET api_key = ? WHERE id = ?')->execute([$newKey, $id]);
+        log_activity('regenerate_key', "সাইট #{$id}-এর mu-plugin API key রিজেনারেট করা হয়েছে।", 'site', $id);
         header('Location: sites.php');
         exit;
     } elseif ($action === 'toggle') {
         $id = (int) ($_POST['id'] ?? 0);
         $db->prepare('UPDATE sites SET is_active = NOT is_active WHERE id = ?')->execute([$id]);
+        log_activity('toggle_site', "সাইট #{$id}-এর মনিটরিং চালু/বন্ধ টগল করা হয়েছে।", 'site', $id);
         header('Location: sites.php');
         exit;
     } elseif ($action === 'delete_site') {
         $id = (int) ($_POST['id'] ?? 0);
+        $nameStmt = $db->prepare('SELECT name FROM sites WHERE id = ?');
+        $nameStmt->execute([$id]);
+        $siteName = $nameStmt->fetchColumn() ?: "#{$id}";
         $db->prepare('DELETE FROM sites WHERE id = ?')->execute([$id]);
+        log_activity('delete_site', "সাইট \"{$siteName}\" ডিলিট করা হয়েছে।", 'site', $id);
         header('Location: sites.php');
         exit;
     }
@@ -173,7 +194,8 @@ require __DIR__ . '/includes/layout_top.php';
 <details class="mb-6 bg-white rounded-xl shadow-sm border border-slate-200">
     <summary class="px-5 py-4 font-medium text-slate-800 cursor-pointer select-none">+ নতুন সার্ভার (হোস্টিং অ্যাকাউন্ট) যোগ করুন</summary>
     <form method="post" class="px-5 pb-5 grid md:grid-cols-5 gap-3" onchange="if(event.target.name==='panel_type'){this.querySelectorAll('.panel-cpanel').forEach(e=>e.classList.toggle('hidden', event.target.value!=='cpanel'));this.querySelectorAll('.panel-plesk').forEach(e=>e.classList.toggle('hidden', event.target.value!=='plesk'));}">
-        <input type="hidden" name="action" value="add_server">
+        <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="add_server">
         <div>
             <label class="block text-sm text-slate-500 mb-1">সার্ভারের নাম</label>
             <input name="name" required placeholder="যেমনঃ My HostGator Account" class="w-full border rounded-lg px-3 py-2 text-sm">
@@ -219,7 +241,7 @@ require __DIR__ . '/includes/layout_top.php';
             <input type="password" name="plesk_password" autocomplete="new-password" class="w-full border rounded-lg px-3 py-2 text-sm">
         </div>
         <div class="md:col-span-5">
-            <p class="text-sm text-slate-400 mb-2">cPanel → Security → Manage API Tokens থেকে একটা token বানান, এবং শুধু DomainInfo + LangPHP স্কোপে সীমাবদ্ধ রাখুন। Plesk-এ একটা আলাদা Restricted-Mode অ্যাডমিন অ্যাকাউন্ট (শুধু remote API + PHP settings পারমিশন) বানিয়ে তার username/password ব্যবহার করুন — আসল admin অ্যাকাউন্ট কখনো এখানে দেবেন না। হোস্ট/ইউজারনেম/token-পাসওয়ার্ড খালি রেখেও সার্ভার বানানো যায় — পরে ডোমেইন ম্যানুয়ালি যোগ করতে পারবেন, শুধু অটো-ডিসকভারি আর PHP ভার্সন চেক কাজ করবে না।</p>
+            <p class="text-sm text-slate-400 mb-2">cPanel → Security → Manage API Tokens থেকে একটা token বানান, এবং শুধু DomainInfo + LangPHP স্কোপে সীমাবদ্ধ রাখুন (ব্যাকআপ স্ট্যাটাস মনিটরিং করতে চাইলে Backup স্কোপও যোগ করুন)। Plesk-এ একটা আলাদা Restricted-Mode অ্যাডমিন অ্যাকাউন্ট (শুধু remote API + PHP settings পারমিশন) বানিয়ে তার username/password ব্যবহার করুন — আসল admin অ্যাকাউন্ট কখনো এখানে দেবেন না। হোস্ট/ইউজারনেম/token-পাসওয়ার্ড খালি রেখেও সার্ভার বানানো যায় — পরে ডোমেইন ম্যানুয়ালি যোগ করতে পারবেন, শুধু অটো-ডিসকভারি আর PHP ভার্সন চেক কাজ করবে না।</p>
             <button class="bg-indigo-600 text-white rounded-lg px-4 py-2 text-sm font-medium hover:bg-indigo-700">সার্ভার যোগ করুন</button>
         </div>
     </form>
@@ -246,13 +268,15 @@ require __DIR__ . '/includes/layout_top.php';
             </div>
             <div class="flex items-center gap-2">
                 <form method="post">
-                    <input type="hidden" name="action" value="discover_domains">
+                    <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="discover_domains">
                     <input type="hidden" name="server_id" value="<?= $server['id'] ?>">
                     <button class="text-sm bg-indigo-600 text-white px-3 py-1.5 rounded-lg hover:bg-indigo-700">ডোমেইন খুঁজুন</button>
                 </form>
                 <details class="relative">
                     <summary class="list-none text-sm text-slate-500 hover:text-slate-800 cursor-pointer px-2 py-1.5 border rounded-lg select-none">এডিট</summary>
                     <form method="post" class="absolute right-0 mt-1 z-10 w-72 bg-white border border-slate-200 rounded-lg shadow-lg p-4 space-y-2" onchange="if(event.target.name==='panel_type'){this.querySelectorAll('.panel-cpanel').forEach(e=>e.classList.toggle('hidden', event.target.value!=='cpanel'));this.querySelectorAll('.panel-plesk').forEach(e=>e.classList.toggle('hidden', event.target.value!=='plesk'));}">
+                        <?= csrf_field() ?>
                         <input type="hidden" name="action" value="edit_server">
                         <input type="hidden" name="id" value="<?= $server['id'] ?>">
                         <input name="name" value="<?= htmlspecialchars($server['name']) ?>" class="w-full border rounded px-2 py-1.5 text-sm">
@@ -275,7 +299,8 @@ require __DIR__ . '/includes/layout_top.php';
                     </form>
                 </details>
                 <form method="post" onsubmit="return confirm('এই সার্ভার মুছে ফেললে এর অধীনের <?= count($serverSites) ?>টা সাইট ও তাদের সব চেক-হিস্ট্রিও মুছে যাবে। নিশ্চিত?');">
-                    <input type="hidden" name="action" value="delete_server">
+                    <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="delete_server">
                     <input type="hidden" name="id" value="<?= $server['id'] ?>">
                     <button class="text-sm text-red-500 hover:underline px-2 py-1.5">মুছুন</button>
                 </form>
@@ -296,7 +321,8 @@ require __DIR__ . '/includes/layout_top.php';
                         <div class="text-sm text-slate-500">ডোমেইন থেকে পাওয়া তালিকা — যেগুলো মনিটর করতে চান, "যোগ করুন" চাপুন:</div>
                         <?php if ($notAddedCount > 0): ?>
                             <form method="post" onsubmit="return confirm('<?= $notAddedCount ?>টা ডোমেইনই একসাথে সাইট হিসেবে যোগ করতে চান? পরে অপ্রয়োজনীয়গুলো মুছে/বন্ধ করে দিতে পারবেন।');">
-                                <input type="hidden" name="action" value="add_all_domains">
+                                <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="add_all_domains">
                                 <input type="hidden" name="server_id" value="<?= $server['id'] ?>">
                                 <button class="text-sm bg-emerald-600 text-white px-3 py-1 rounded-lg hover:bg-emerald-700">সব <?= $notAddedCount ?>টা একসাথে যোগ করুন</button>
                             </form>
@@ -311,7 +337,8 @@ require __DIR__ . '/includes/layout_top.php';
                                     <span class="text-sm text-emerald-600">যোগ করা আছে</span>
                                 <?php else: ?>
                                     <form method="post">
-                                        <input type="hidden" name="action" value="add_site">
+                                        <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="add_site">
                                         <input type="hidden" name="server_id" value="<?= $server['id'] ?>">
                                         <input type="hidden" name="domain" value="<?= htmlspecialchars($d['domain']) ?>">
                                         <input type="hidden" name="name" value="<?= htmlspecialchars($d['domain']) ?>">
@@ -329,7 +356,8 @@ require __DIR__ . '/includes/layout_top.php';
         <details class="border-b border-slate-100">
             <summary class="px-5 py-2.5 text-sm text-slate-500 hover:text-slate-800 cursor-pointer select-none">+ ম্যানুয়ালি ডোমেইন যোগ করুন (API ছাড়াই)</summary>
             <form method="post" class="px-5 pb-4 flex flex-wrap items-end gap-2">
-                <input type="hidden" name="action" value="add_site">
+                <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="add_site">
                 <input type="hidden" name="server_id" value="<?= $server['id'] ?>">
                 <div>
                     <label class="block text-sm text-slate-500 mb-1">ডোমেইন</label>
@@ -362,6 +390,7 @@ require __DIR__ . '/includes/layout_top.php';
                         <div class="text-sm shrink-0"><?= $site['is_active'] ? '<span class="text-emerald-600">সক্রিয়</span>' : '<span class="text-slate-400">বন্ধ</span>' ?></div>
                     </div>
                     <form method="post" class="flex items-center gap-1 mt-2">
+                        <?= csrf_field() ?>
                         <input type="hidden" name="action" value="set_cms">
                         <input type="hidden" name="id" value="<?= $site['id'] ?>">
                         <select name="cms" onchange="this.form.submit()" class="text-sm border rounded px-1.5 py-1">
@@ -376,12 +405,14 @@ require __DIR__ . '/includes/layout_top.php';
                             <button type="button" onclick="navigator.clipboard.writeText('<?= htmlspecialchars($site['api_key']) ?>')" class="text-sm text-indigo-600 hover:underline">কপি</button>
                         </div>
                         <form method="post" class="inline" onsubmit="return confirm('নতুন key তৈরি হলে পুরোনো mu-plugin কাজ করবে না। নিশ্চিত?');">
-                            <input type="hidden" name="action" value="regenerate_key">
+                            <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="regenerate_key">
                             <input type="hidden" name="id" value="<?= $site['id'] ?>">
                             <button class="text-sm text-amber-600 hover:underline mt-1">নতুন key বানান</button>
                         </form>
                     <?php endif; ?>
                     <form method="post" class="flex items-center gap-1 mt-2">
+                        <?= csrf_field() ?>
                         <input type="hidden" name="action" value="set_renewal">
                         <input type="hidden" name="id" value="<?= $site['id'] ?>">
                         <input type="date" name="hosting_renewal_date" value="<?= htmlspecialchars($site['hosting_renewal_date'] ?? '') ?>" class="text-sm border rounded px-2 py-1">
@@ -390,12 +421,14 @@ require __DIR__ . '/includes/layout_top.php';
                     <div class="flex items-center gap-4 text-sm mt-2">
                         <a href="site_detail.php?id=<?= $site['id'] ?>" class="text-indigo-600 hover:underline">বিস্তারিত</a>
                         <form method="post" class="inline">
-                            <input type="hidden" name="action" value="toggle">
+                            <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="toggle">
                             <input type="hidden" name="id" value="<?= $site['id'] ?>">
                             <button class="text-slate-500 hover:underline"><?= $site['is_active'] ? 'বন্ধ করুন' : 'চালু করুন' ?></button>
                         </form>
                         <form method="post" class="inline" onsubmit="return confirm('সাইটটি মুছে ফেলতে চান?');">
-                            <input type="hidden" name="action" value="delete_site">
+                            <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="delete_site">
                             <input type="hidden" name="id" value="<?= $site['id'] ?>">
                             <button class="text-red-500 hover:underline">মুছুন</button>
                         </form>
@@ -428,7 +461,8 @@ require __DIR__ . '/includes/layout_top.php';
                         </td>
                         <td class="px-3 py-3">
                             <form method="post" class="flex items-center gap-1 mb-1">
-                                <input type="hidden" name="action" value="set_cms">
+                                <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="set_cms">
                                 <input type="hidden" name="id" value="<?= $site['id'] ?>">
                                 <select name="cms" onchange="this.form.submit()" class="text-sm border rounded px-1.5 py-1">
                                     <?php foreach (['unknown' => 'অটো-ডিটেক্ট', 'WordPress' => 'WordPress', 'Magento' => 'Magento'] as $val => $label): ?>
@@ -442,7 +476,8 @@ require __DIR__ . '/includes/layout_top.php';
                                     <button type="button" onclick="navigator.clipboard.writeText('<?= htmlspecialchars($site['api_key']) ?>')" class="text-sm text-indigo-600 hover:underline">কপি</button>
                                 </div>
                                 <form method="post" class="inline" onsubmit="return confirm('নতুন key তৈরি হলে পুরোনো mu-plugin কাজ করবে না। নিশ্চিত?');">
-                                    <input type="hidden" name="action" value="regenerate_key">
+                                    <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="regenerate_key">
                                     <input type="hidden" name="id" value="<?= $site['id'] ?>">
                                     <button class="text-sm text-amber-600 hover:underline mt-1">নতুন key বানান</button>
                                 </form>
@@ -453,7 +488,8 @@ require __DIR__ . '/includes/layout_top.php';
                         </td>
                         <td class="px-3 py-3 hidden xl:table-cell">
                             <form method="post" class="flex items-center gap-1">
-                                <input type="hidden" name="action" value="set_renewal">
+                                <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="set_renewal">
                                 <input type="hidden" name="id" value="<?= $site['id'] ?>">
                                 <input type="date" name="hosting_renewal_date" value="<?= htmlspecialchars($site['hosting_renewal_date'] ?? '') ?>" class="text-sm border rounded px-2 py-1">
                                 <button class="text-sm text-indigo-600 hover:underline">সেভ</button>
@@ -465,12 +501,14 @@ require __DIR__ . '/includes/layout_top.php';
                         <td class="px-3 py-3 space-x-2 whitespace-nowrap">
                             <a href="site_detail.php?id=<?= $site['id'] ?>" class="text-indigo-600 hover:underline">বিস্তারিত</a>
                             <form method="post" class="inline">
-                                <input type="hidden" name="action" value="toggle">
+                                <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="toggle">
                                 <input type="hidden" name="id" value="<?= $site['id'] ?>">
                                 <button class="text-slate-500 hover:underline"><?= $site['is_active'] ? 'বন্ধ করুন' : 'চালু করুন' ?></button>
                             </form>
                             <form method="post" class="inline" onsubmit="return confirm('সাইটটি মুছে ফেলতে চান?');">
-                                <input type="hidden" name="action" value="delete_site">
+                                <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="delete_site">
                                 <input type="hidden" name="id" value="<?= $site['id'] ?>">
                                 <button class="text-red-500 hover:underline">মুছুন</button>
                             </form>

@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/includes/auth.php';
+require_once __DIR__ . '/includes/functions.php';
 
 if (is_logged_in()) {
     header('Location: index.php');
@@ -17,9 +18,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($lockedSeconds > 0) {
         $error = "অনেকবার ভুল চেষ্টা হয়েছে। {$lockedSeconds} সেকেন্ড পরে আবার চেষ্টা করুন।";
     } elseif (attempt_login($username, $password)) {
+        log_activity('login', 'সফল লগইন।');
         header('Location: index.php');
         exit;
     } else {
+        log_activity('login_failed', "ব্যর্থ লগইন চেষ্টা, ইউজারনেম: {$username}");
         $error = 'ইউজারনেম অথবা পাসওয়ার্ড ভুল।';
     }
 }

@@ -32,6 +32,9 @@ CREATE TABLE IF NOT EXISTS sites (
     hosting_renewal_date DATE DEFAULT NULL,
     notes TEXT,
     is_active TINYINT(1) NOT NULL DEFAULT 1,
+    last_alert_level ENUM('green','yellow','red') DEFAULT NULL,
+    last_alert_at DATETIME DEFAULT NULL,
+    last_renewal_alert_at DATETIME DEFAULT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
@@ -62,6 +65,9 @@ CREATE TABLE IF NOT EXISTS site_checks (
     blacklist_reason VARCHAR(255) DEFAULT NULL,
     open_ports_json TEXT DEFAULT NULL,
     wp_core_integrity_json TEXT DEFAULT NULL,
+    backup_status VARCHAR(20) DEFAULT NULL,
+    backup_last_date DATE DEFAULT NULL,
+    backup_days_old INT DEFAULT NULL,
     risk_level ENUM('green','yellow','red') NOT NULL DEFAULT 'green',
     risk_reason TEXT,
     checked_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -85,6 +91,24 @@ CREATE TABLE IF NOT EXISTS user_sites (
     FOREIGN KEY (site_id) REFERENCES sites(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
+-- Audit trail of who changed what — users.php, sites.php, settings.php and
+-- account.php each log here on every state-changing action, so "কে কখন কী
+-- পরিবর্তন করল" always has an answer. username/ip are kept even if the user
+-- row is later deleted (ON DELETE SET NULL), so old entries stay readable.
+CREATE TABLE IF NOT EXISTS activity_log (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT DEFAULT NULL,
+    username VARCHAR(100) NOT NULL,
+    action VARCHAR(100) NOT NULL,
+    target_type VARCHAR(50) DEFAULT NULL,
+    target_id INT DEFAULT NULL,
+    details TEXT,
+    ip_address VARCHAR(45) DEFAULT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
+    INDEX idx_activity_created (created_at)
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS settings (
     `key` VARCHAR(100) PRIMARY KEY,
     `value` TEXT
@@ -97,6 +121,11 @@ INSERT IGNORE INTO settings (`key`, `value`) VALUES
     ('update_warn_days', '60'),
     ('domain_warn_days', '30'),
     ('hosting_renewal_warn_days', '14'),
+    ('alert_repeat_hours', '24'),
+    ('backup_warn_days', '7'),
+    ('weekly_summary_enabled', '1'),
+    ('weekly_summary_day', '1'),
+    ('last_weekly_summary_sent', ''),
     ('magento_latest_version', ''),
     ('google_safe_browsing_api_key', ''),
     ('smtp_host', ''),

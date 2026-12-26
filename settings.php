@@ -2,16 +2,20 @@
 
 require_once __DIR__ . '/includes/auth.php';
 require_admin();
+require_once __DIR__ . '/includes/functions.php';
 require_once __DIR__ . '/includes/telegram.php';
 require_once __DIR__ . '/includes/mailer.php';
 
 $generalSaved = false;
 $emailSaved = false;
+$weeklySummarySaved = false;
 $testResult = null;
 $testEmailResult = null;
+$weeklySummaryTestResult = null;
 $action = $_POST['action'] ?? '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verify_csrf();
     if ($action === 'save_general') {
         set_setting('telegram_bot_token', trim($_POST['telegram_bot_token'] ?? ''));
         set_setting('telegram_chat_id', trim($_POST['telegram_chat_id'] ?? ''));
@@ -19,9 +23,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         set_setting('update_warn_days', (string)(int)($_POST['update_warn_days'] ?? 60));
         set_setting('domain_warn_days', (string)(int)($_POST['domain_warn_days'] ?? 30));
         set_setting('hosting_renewal_warn_days', (string)(int)($_POST['hosting_renewal_warn_days'] ?? 14));
+        set_setting('alert_repeat_hours', (string)max(1, (int)($_POST['alert_repeat_hours'] ?? 24)));
+        set_setting('backup_warn_days', (string)(int)($_POST['backup_warn_days'] ?? 7));
         set_setting('magento_latest_version', trim($_POST['magento_latest_version'] ?? ''));
         set_setting('google_safe_browsing_api_key', trim($_POST['google_safe_browsing_api_key'] ?? ''));
         $generalSaved = true;
+        log_activity('save_settings', 'সাধারণ ও Telegram সেটিংস আপডেট করা হয়েছে।', 'settings');
     } elseif ($action === 'save_email') {
         set_setting('smtp_host', trim($_POST['smtp_host'] ?? ''));
         set_setting('smtp_port', (string)(int)($_POST['smtp_port'] ?? 587));
@@ -34,10 +41,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         set_setting('smtp_from_name', trim($_POST['smtp_from_name'] ?? 'Server Management'));
         set_setting('alert_email_to', trim($_POST['alert_email_to'] ?? ''));
         $emailSaved = true;
+        log_activity('save_settings', 'ইমেইল অ্যালার্ট (SMTP) সেটিংস আপডেট করা হয়েছে।', 'settings');
     } elseif ($action === 'test_telegram') {
         $testResult = telegram_send('✅ ServerManagement থেকে টেস্ট মেসেজ। Telegram নোটিফিকেশন ঠিকভাবে কাজ করছে।');
     } elseif ($action === 'test_email') {
         $testEmailResult = send_alert_email('✅ ServerManagement টেস্ট ইমেইল', 'ServerManagement থেকে টেস্ট ইমেইল। SMTP ঠিকভাবে কাজ করছে।');
+    } elseif ($action === 'save_weekly_summary') {
+        set_setting('weekly_summary_enabled', isset($_POST['weekly_summary_enabled']) ? '1' : '0');
+        set_setting('weekly_summary_day', (string) max(0, min(6, (int) ($_POST['weekly_summary_day'] ?? 1))));
+        $weeklySummarySaved = true;
+        log_activity('save_settings', 'সাপ্তাহিক সামারি রিপোর্টের সেটিংস আপডেট করা হয়েছে।', 'settings');
+    } elseif ($action === 'test_weekly_summary') {
+        $weeklySummaryTestResult = send_weekly_summary_now();
+        log_activity('test_weekly_summary', 'সাপ্তাহিক সামারি রিপোর্টের টেস্ট পাঠানো হয়েছে।', 'settings');
     }
 }
 
@@ -47,6 +63,8 @@ $sslWarnVal = get_setting('ssl_warn_days', '14');
 $updateWarnVal = get_setting('update_warn_days', '60');
 $domainWarnVal = get_setting('domain_warn_days', '30');
 $hostingWarnVal = get_setting('hosting_renewal_warn_days', '14');
+$alertRepeatHoursVal = get_setting('alert_repeat_hours', '24');
+$backupWarnDaysVal = get_setting('backup_warn_days', '7');
 $magentoLatestVal = get_setting('magento_latest_version', '');
 $safeBrowsingKeyVal = get_setting('google_safe_browsing_api_key', '');
 $smtpHostVal = get_setting('smtp_host', '');
@@ -57,10 +75,16 @@ $smtpPasswordVal = get_setting('smtp_password', '');
 $smtpFromEmailVal = get_setting('smtp_from_email', '');
 $smtpFromNameVal = get_setting('smtp_from_name', 'Server Management');
 $alertEmailToVal = get_setting('alert_email_to', '');
+$weeklySummaryEnabledVal = get_setting('weekly_summary_enabled', '1') === '1';
+$weeklySummaryDayVal = (int) get_setting('weekly_summary_day', '1');
+$lastWeeklySummarySentVal = get_setting('last_weekly_summary_sent', '');
+$weekDayLabels = ['রবিবার', 'সোমবার', 'মঙ্গলবার', 'বুধবার', 'বৃহস্পতিবার', 'শুক্রবার', 'শনিবার'];
 
 $activeTab = 'general';
 if (in_array($action, ['save_email', 'test_email'], true)) {
     $activeTab = 'email';
+} elseif (in_array($action, ['save_weekly_summary', 'test_weekly_summary'], true)) {
+    $activeTab = 'weekly';
 }
 
 require __DIR__ . '/includes/layout_top.php';
@@ -70,6 +94,7 @@ require __DIR__ . '/includes/layout_top.php';
     <div class="flex gap-2 mb-6 border-b border-slate-200">
         <button type="button" class="settings-tab-btn px-4 py-2 text-sm font-medium border-b-2 -mb-px" data-tab="general">সাধারণ ও Telegram</button>
         <button type="button" class="settings-tab-btn px-4 py-2 text-sm font-medium border-b-2 -mb-px" data-tab="email">ইমেইল অ্যালার্ট (SMTP)</button>
+        <button type="button" class="settings-tab-btn px-4 py-2 text-sm font-medium border-b-2 -mb-px" data-tab="weekly">সাপ্তাহিক রিপোর্ট</button>
     </div>
 
     <div class="settings-tab-panel" data-tab="general">
@@ -86,6 +111,7 @@ require __DIR__ . '/includes/layout_top.php';
         <?php endif; ?>
 
         <form method="post" class="space-y-4">
+            <?= csrf_field() ?>
             <input type="hidden" name="action" value="save_general">
             <div>
                 <label class="block text-sm text-slate-500 mb-1">Telegram Bot Token</label>
@@ -112,6 +138,16 @@ require __DIR__ . '/includes/layout_top.php';
                 <input type="number" name="hosting_renewal_warn_days" value="<?= htmlspecialchars($hostingWarnVal) ?>" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
             </div>
             <div>
+                <label class="block text-sm text-slate-500 mb-1">একই সমস্যার জন্য কত ঘণ্টা পরপর আবার Alert পাঠাবে (repeat reminder)</label>
+                <input type="number" name="alert_repeat_hours" min="1" value="<?= htmlspecialchars($alertRepeatHoursVal) ?>" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+                <p class="text-sm text-slate-400 mt-1">সমস্যার অবস্থা (যেমন green → yellow → red) বদলালে সাথে সাথেই Alert যাবে। অবস্থা একই থাকলে (যেমন একটানা red) বারবার cron চললেও এই সময়ের আগে আবার Alert যাবে না — ইনবক্স/Telegram স্প্যাম হওয়া বন্ধ করতে।</p>
+            </div>
+            <div>
+                <label class="block text-sm text-slate-500 mb-1">cPanel native ব্যাকআপ কত দিন পুরনো হলে Warning (দিন)</label>
+                <input type="number" name="backup_warn_days" min="1" value="<?= htmlspecialchars($backupWarnDaysVal) ?>" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+                <p class="text-sm text-slate-400 mt-1">এটা শুধু cPanel-এর নিজস্ব "Backup" ফিচার (WHM-এর pkgacct ব্যাকআপ) দেখতে পায় — JetBackup বা অন্য থার্ড-পার্টি ব্যাকআপ সিস্টেম ব্যবহার করলে এই চেক "পাওয়া যায়নি" দেখাবে, যার মানে এই না যে ব্যাকআপ আসলেই নেই। cPanel API token-এ "Backup" স্কোপ যোগ করা থাকলেই এটা কাজ করবে — সাইট পেজে প্রতিটা সাইটের বিস্তারিততে দেখা যাবে।</p>
+            </div>
+            <div>
                 <label class="block text-sm text-slate-500 mb-1">Magento সর্বশেষ স্টেবল ভার্সন (ঐচ্ছিক, ম্যানুয়ালি আপডেট করতে হবে)</label>
                 <input type="text" name="magento_latest_version" value="<?= htmlspecialchars($magentoLatestVal) ?>" placeholder="যেমনঃ 2.4.7" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
                 <p class="text-sm text-slate-400 mt-1">Magento-এর কোনো automatic update-check API নেই, তাই এখানে সর্বশেষ ভার্সনটা মাঝে মাঝে ম্যানুয়ালি বসিয়ে দিলে ড্যাশবোর্ড তুলনা করে দেখাবে। সর্বশেষ ভার্সন <a href="https://experienceleague.adobe.com/en/docs/commerce-operations/release/notes/overview" target="_blank" class="text-indigo-600 underline">এখানে</a> দেখুন।</p>
@@ -125,6 +161,7 @@ require __DIR__ . '/includes/layout_top.php';
         </form>
 
         <form method="post" class="mt-3">
+            <?= csrf_field() ?>
             <input type="hidden" name="action" value="test_telegram">
             <button class="border border-indigo-600 text-indigo-600 rounded-lg px-4 py-2 text-sm font-medium hover:bg-indigo-50">Telegram টেস্ট মেসেজ পাঠান</button>
         </form>
@@ -150,6 +187,7 @@ require __DIR__ . '/includes/layout_top.php';
         <?php endif; ?>
 
         <form method="post" class="space-y-4">
+            <?= csrf_field() ?>
             <input type="hidden" name="action" value="save_email">
             <div class="grid sm:grid-cols-2 gap-3">
                 <div class="sm:col-span-2">
@@ -193,6 +231,7 @@ require __DIR__ . '/includes/layout_top.php';
         </form>
 
         <form method="post" class="mt-3">
+            <?= csrf_field() ?>
             <input type="hidden" name="action" value="test_email">
             <button class="border border-indigo-600 text-indigo-600 rounded-lg px-4 py-2 text-sm font-medium hover:bg-indigo-50">টেস্ট ইমেইল পাঠান</button>
         </form>
@@ -200,6 +239,50 @@ require __DIR__ . '/includes/layout_top.php';
         <div class="mt-6 text-sm text-slate-500 leading-relaxed">
             <p>Gmail ব্যবহার করলে সাধারণ পাসওয়ার্ড কাজ করবে না — Google অ্যাকাউন্টে 2-Step Verification চালু করে একটা <a href="https://myaccount.google.com/apppasswords" target="_blank" class="text-indigo-600 underline">App Password</a> বানিয়ে সেটা এখানে বসান। হোস্ট: <code>smtp.gmail.com</code>, পোর্ট: <code>587</code>, এনক্রিপশন: TLS।</p>
         </div>
+    </div>
+    </div>
+
+    <div class="settings-tab-panel" data-tab="weekly">
+    <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
+        <h2 class="font-semibold text-lg mb-4">সাপ্তাহিক সামারি রিপোর্ট</h2>
+        <p class="text-sm text-slate-500 mb-4">শুধু সমস্যা হলে অ্যালার্টের পাশাপাশি, সপ্তাহে একবার সব সাইটের সার্বিক অবস্থা (আপটাইম, আপডেট, মেয়াদ-শেষ ইত্যাদি) সামারি করে Telegram ও ইমেইলে পাঠানো হবে। ইমেইল/Telegram ঠিকানা উপরের ট্যাব থেকেই নেওয়া হবে।</p>
+
+        <?php if ($weeklySummarySaved): ?>
+            <div class="bg-emerald-50 text-emerald-700 text-sm p-2 rounded mb-4">সেটিংস সেভ হয়েছে।</div>
+        <?php endif; ?>
+        <?php if ($weeklySummaryTestResult !== null): ?>
+            <div class="<?= ($weeklySummaryTestResult['email_ok'] || $weeklySummaryTestResult['telegram_ok']) ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700' ?> text-sm p-2 rounded mb-4">
+                টেস্ট রিপোর্ট পাঠানো হয়েছে — ইমেইল: <?= $weeklySummaryTestResult['email_ok'] ? 'সফল ✅' : 'স্কিপ/ব্যর্থ (SMTP সেটআপ চেক করুন)' ?>,
+                Telegram: <?= $weeklySummaryTestResult['telegram_ok'] ? 'সফল ✅' : 'স্কিপ/ব্যর্থ (Telegram সেটআপ চেক করুন)' ?>
+            </div>
+        <?php endif; ?>
+
+        <form method="post" class="space-y-4">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="save_weekly_summary">
+            <label class="flex items-center gap-2 text-sm">
+                <input type="checkbox" name="weekly_summary_enabled" <?= $weeklySummaryEnabledVal ? 'checked' : '' ?> class="rounded border-slate-300">
+                সাপ্তাহিক সামারি রিপোর্ট সক্রিয় রাখুন
+            </label>
+            <div>
+                <label class="block text-sm text-slate-500 mb-1">সপ্তাহের কোন দিন পাঠাবে</label>
+                <select name="weekly_summary_day" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+                    <?php foreach ($weekDayLabels as $dayNum => $dayLabel): ?>
+                        <option value="<?= $dayNum ?>" <?= $weeklySummaryDayVal === $dayNum ? 'selected' : '' ?>><?= $dayLabel ?></option>
+                    <?php endforeach; ?>
+                </select>
+                <p class="text-sm text-slate-400 mt-1">cron/weekly_summary.php প্রতিদিন চালানো থাকলেও এই দিনেই শুধু একবার রিপোর্ট পাঠাবে। cron/run_weekly_summary.bat ফাইলটা Windows Task Scheduler-এ প্রতিদিন একবার চালানোর জন্য সেট করুন।</p>
+            </div>
+            <button class="bg-indigo-600 text-white rounded px-4 py-2 text-sm font-medium hover:bg-indigo-700">সেভ করুন</button>
+        </form>
+
+        <form method="post" class="mt-3">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="test_weekly_summary">
+            <button class="border border-indigo-600 text-indigo-600 rounded-lg px-4 py-2 text-sm font-medium hover:bg-indigo-50">এখনই টেস্ট রিপোর্ট পাঠান</button>
+        </form>
+
+        <p class="text-sm text-slate-400 mt-4">শেষ স্বয়ংক্রিয় সামারি পাঠানো হয়েছে: <?= $lastWeeklySummarySentVal !== '' ? htmlspecialchars($lastWeeklySummarySentVal) : 'এখনো পাঠানো হয়নি' ?></p>
     </div>
     </div>
 </div>

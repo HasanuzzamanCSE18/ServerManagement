@@ -376,6 +376,121 @@ function wp_fetch_status(string $baseUrl, string $apiKey): ?array
 }
 
 /**
+ * Read cPanel's own last-backup date via UAPI Backup::list_backups.
+ *
+ * Important caveat: this only sees cPanel's *native* "Backup" feature
+ * (whole-account pkgacct archives, scheduled from WHM's Backup
+ * Configuration). Many shared hosts — HostGator/Hostnin/HexaZN included —
+ * run JetBackup or another third-party backup system instead, which this
+ * endpoint has no visibility into at all. An empty result here means
+ * "no native cPanel backup found", not "this site has no backups" — the
+ * caller must say so, never show it as a hard failure.
+ *
+ * Needs the API token to also carry the "Backup" scope (same cPanel
+ * Security > Manage API Tokens screen used for DomainInfo/LangPHP) —
+ * without it this returns a clear 'error' status rather than guessing.
+ */
+function cpanel_backup_status(string $host, string $username, string $apiToken): array
+{
+    $url = 'https://' . rtrim($host, '/') . ':2083/execute/Backup/list_backups';
+
+    $context = stream_context_create([
+        'http' => [
+            'method' => 'GET',
+            'timeout' => 12,
+            'ignore_errors' => true,
+            'header' => "Authorization: cpanel {$username}:{$apiToken}\r\n",
+        ],
+        'ssl' => ['verify_peer' => true, 'verify_peer_name' => true],
+    ]);
+
+    $body = @file_get_contents($url, false, $context);
+    if ($body === false) {
+        return ['status' => 'error', 'last_date' => null, 'days_old' => null, 'error' => 'cPanel-এর সাথে সংযোগ করা যায়নি।'];
+    }
+
+    $data = json_decode($body, true);
+    if (!is_array($data)) {
+        return ['status' => 'error', 'last_date' => null, 'days_old' => null, 'error' => 'অপ্রত্যাশিত রেসপন্স পাওয়া গেছে।'];
+    }
+
+    if ((int) ($data['status'] ?? 0) === 0) {
+        $errMsg = !empty($data['errors']) && is_array($data['errors'])
+            ? implode(' ', $data['errors'])
+            : 'API token-এ হয়তো "Backup" স্কোপ যোগ করা নেই।';
+        return ['status' => 'error', 'last_date' => null, 'days_old' => null, 'error' => $errMsg];
+    }
+
+    $rawDates = is_array($data['data'] ?? null) ? $data['data'] : [];
+    $timestamps = array_filter(array_map(
+        fn($d) => is_string($d) ? strtotime($d) : false,
+        $rawDates
+    ));
+
+    if (empty($timestamps)) {
+        return ['status' => 'not_found', 'last_date' => null, 'days_old' => null, 'error' => null];
+    }
+
+    $latest = max($timestamps);
+    return [
+        'status' => 'ok',
+        'last_date' => date('Y-m-d', $latest),
+        'days_old' => (int) floor((time() - $latest) / 86400),
+        'error' => null,
+    ];
+}
+
+/**
+ * Backup-status check branched on panel/credentials. 'unsupported' covers
+ * Plesk (Plesk dropped its backup-listing API in version 17.8, and never
+ * had a reliable per-site "last backup" endpoint before that either) and
+ * any cPanel server with no API credentials configured — in both cases
+ * there's nothing to query, so the UI should say "not checkable", not
+ * "no backup found".
+ */
+function backup_status_for_site(array $site): array
+{
+    if (($site['panel_type'] ?? 'cpanel') === 'plesk') {
+        return ['status' => 'unsupported', 'last_date' => null, 'days_old' => null, 'error' => null];
+    }
+
+    if (empty($site['cpanel_host']) || empty($site['cpanel_username']) || empty($site['cpanel_api_token'])) {
+        return ['status' => 'unsupported', 'last_date' => null, 'days_old' => null, 'error' => null];
+    }
+
+    return cpanel_backup_status($site['cpanel_host'], $site['cpanel_username'], $site['cpanel_api_token']);
+}
+
+/**
+ * Human-readable (Bengali) summary of a check's backup_status fields, for
+ * the site-detail page and the weekly report — one place so the wording
+ * stays consistent.
+ */
+function backup_status_summary(array $check, int $warnDays): array
+{
+    $status = $check['backup_status'] ?? null;
+
+    if ($status === 'ok') {
+        $daysOld = (int) $check['backup_days_old'];
+        $level = $daysOld > $warnDays ? 'yellow' : 'green';
+        return [
+            'level' => $level,
+            'label' => "শেষ cPanel ব্যাকআপ: {$check['backup_last_date']} ({$daysOld} দিন আগে)",
+        ];
+    }
+
+    if ($status === 'not_found') {
+        return ['level' => 'grey', 'label' => 'cPanel native ব্যাকআপ পাওয়া যায়নি (JetBackup বা অন্য সিস্টেম ব্যবহার হলে এটা স্বাভাবিক)'];
+    }
+
+    if ($status === 'error') {
+        return ['level' => 'grey', 'label' => 'ব্যাকআপ চেক করা যায়নি (API token-এ "Backup" স্কোপ যোগ করা আছে কিনা দেখুন)'];
+    }
+
+    return ['level' => 'grey', 'label' => 'এই সার্ভারে ব্যাকআপ স্ট্যাটাস চেক করা যায় না (Plesk বা API কনফিগার করা নেই)'];
+}
+
+/**
  * Known-good RDAP base URLs per TLD, queried directly (the rdap.org bootstrap
  * proxy sits behind Cloudflare bot-protection and reliably blocks server-side
  * PHP requests, so it is not used).
@@ -665,7 +780,7 @@ function check_common_ports(string $host): array
 /**
  * Decide risk level + reason from a single check's data.
  */
-function compute_risk(array $check, int $sslWarnDays, int $updateWarnDays, int $domainWarnDays = 30): array
+function compute_risk(array $check, int $sslWarnDays, int $updateWarnDays, int $domainWarnDays = 30, int $backupWarnDays = 7): array
 {
     $reasons = [];
     $level = 'green';
@@ -758,6 +873,14 @@ function compute_risk(array $check, int $sslWarnDays, int $updateWarnDays, int $
         }
     }
 
+    // Only ever raises risk when a native cPanel backup was actually found
+    // and is stale — never for 'not_found'/'unsupported'/'error', since
+    // those commonly mean "uses JetBackup" or "Plesk", not "no backup".
+    if ($check['backup_status'] === 'ok' && $check['backup_days_old'] !== null && (int) $check['backup_days_old'] > $backupWarnDays) {
+        $level = $level === 'red' ? 'red' : 'yellow';
+        $reasons[] = "cPanel ব্যাকআপ {$check['backup_days_old']} দিন পুরনো (শেষ: {$check['backup_last_date']})";
+    }
+
     $magentoLatest = get_setting('magento_latest_version', '');
     if (!empty($check['magento_version']) && !empty($magentoLatest)
         && version_compare($check['magento_version'], $magentoLatest, '<')) {
@@ -805,6 +928,9 @@ function run_site_check(array $site): array
         'blacklist_reason' => null,
         'open_ports_json' => null,
         'wp_core_integrity_json' => null,
+        'backup_status' => null,
+        'backup_last_date' => null,
+        'backup_days_old' => null,
     ];
 
     $domain = domain_expiry_check($site['url']);
@@ -874,19 +1000,430 @@ function run_site_check(array $site): array
         }
     }
 
-    $risk = compute_risk($checkData, $sslWarnDays, (int) get_setting('update_warn_days', '60'), (int) get_setting('domain_warn_days', '30'));
+    $backup = backup_status_for_site($site);
+    $checkData['backup_status'] = $backup['status'];
+    $checkData['backup_last_date'] = $backup['last_date'];
+    $checkData['backup_days_old'] = $backup['days_old'];
+
+    $backupWarnDays = (int) get_setting('backup_warn_days', '7');
+    $risk = compute_risk($checkData, $sslWarnDays, (int) get_setting('update_warn_days', '60'), (int) get_setting('domain_warn_days', '30'), $backupWarnDays);
     $checkData['risk_level'] = $risk['level'];
     $checkData['risk_reason'] = $risk['reason'];
 
     $stmt = get_db()->prepare(
         'INSERT INTO site_checks
-            (site_id, http_status, is_up, response_time_ms, ssl_valid, ssl_expires_at, ssl_days_left, cms_detected, cms_version, wp_core_latest, wp_plugin_updates_count, wp_theme_updates_count, wp_details_json, domain_expiry_date, domain_days_left, security_headers_missing, exposed_paths_json, php_version, magento_version, blacklisted, blacklist_reason, open_ports_json, wp_core_integrity_json, risk_level, risk_reason)
+            (site_id, http_status, is_up, response_time_ms, ssl_valid, ssl_expires_at, ssl_days_left, cms_detected, cms_version, wp_core_latest, wp_plugin_updates_count, wp_theme_updates_count, wp_details_json, domain_expiry_date, domain_days_left, security_headers_missing, exposed_paths_json, php_version, magento_version, blacklisted, blacklist_reason, open_ports_json, wp_core_integrity_json, backup_status, backup_last_date, backup_days_old, risk_level, risk_reason)
          VALUES
-            (:site_id, :http_status, :is_up, :response_time_ms, :ssl_valid, :ssl_expires_at, :ssl_days_left, :cms_detected, :cms_version, :wp_core_latest, :wp_plugin_updates_count, :wp_theme_updates_count, :wp_details_json, :domain_expiry_date, :domain_days_left, :security_headers_missing, :exposed_paths_json, :php_version, :magento_version, :blacklisted, :blacklist_reason, :open_ports_json, :wp_core_integrity_json, :risk_level, :risk_reason)'
+            (:site_id, :http_status, :is_up, :response_time_ms, :ssl_valid, :ssl_expires_at, :ssl_days_left, :cms_detected, :cms_version, :wp_core_latest, :wp_plugin_updates_count, :wp_theme_updates_count, :wp_details_json, :domain_expiry_date, :domain_days_left, :security_headers_missing, :exposed_paths_json, :php_version, :magento_version, :blacklisted, :blacklist_reason, :open_ports_json, :wp_core_integrity_json, :backup_status, :backup_last_date, :backup_days_old, :risk_level, :risk_reason)'
     );
     $stmt->execute($checkData);
 
     return $checkData;
+}
+
+/**
+ * Record one audit-trail entry: who (current logged-in user, or 'system'
+ * for cron) did what, to which record. Call this right after a
+ * state-changing action succeeds — never for plain reads.
+ */
+function log_activity(string $action, string $details = '', ?string $targetType = null, ?int $targetId = null): void
+{
+    $user = function_exists('current_user') ? current_user() : null;
+
+    $stmt = get_db()->prepare(
+        'INSERT INTO activity_log (user_id, username, action, target_type, target_id, details, ip_address)
+         VALUES (?, ?, ?, ?, ?, ?, ?)'
+    );
+    $stmt->execute([
+        $user['id'] ?? null,
+        $user['username'] ?? 'system',
+        $action,
+        $targetType,
+        $targetId,
+        $details !== '' ? $details : null,
+        $_SERVER['REMOTE_ADDR'] ?? null,
+    ]);
+}
+
+/**
+ * Recent audit-trail entries, newest first, for the activity-log page.
+ * $filters supports 'username' and 'action' (both exact match) to narrow
+ * the list down.
+ */
+function recent_activity(int $limit = 50, int $offset = 0, array $filters = []): array
+{
+    $where = [];
+    $params = [];
+
+    if (!empty($filters['username'])) {
+        $where[] = 'username = ?';
+        $params[] = $filters['username'];
+    }
+    if (!empty($filters['action'])) {
+        $where[] = 'action = ?';
+        $params[] = $filters['action'];
+    }
+
+    $whereSql = $where ? ('WHERE ' . implode(' AND ', $where)) : '';
+
+    $stmt = get_db()->prepare(
+        "SELECT * FROM activity_log {$whereSql} ORDER BY created_at DESC LIMIT " . (int) $limit . ' OFFSET ' . (int) $offset
+    );
+    $stmt->execute($params);
+    return $stmt->fetchAll();
+}
+
+function count_activity(array $filters = []): int
+{
+    $where = [];
+    $params = [];
+
+    if (!empty($filters['username'])) {
+        $where[] = 'username = ?';
+        $params[] = $filters['username'];
+    }
+    if (!empty($filters['action'])) {
+        $where[] = 'action = ?';
+        $params[] = $filters['action'];
+    }
+
+    $whereSql = $where ? ('WHERE ' . implode(' AND ', $where)) : '';
+
+    $stmt = get_db()->prepare("SELECT COUNT(*) FROM activity_log {$whereSql}");
+    $stmt->execute($params);
+    return (int) $stmt->fetchColumn();
+}
+
+/**
+ * Gather everything the weekly summary report needs: risk breakdown,
+ * average uptime, the list of sites currently not green, upcoming
+ * SSL/domain/hosting renewals, and pending CMS updates — all computed fresh
+ * from the latest check + the last 7 days of history, independent of the
+ * per-site alert-dedupe state used for the on-problem Telegram/email alerts.
+ */
+function weekly_summary_data(): array
+{
+    $sites = get_db()->query(sites_select_sql() . ' WHERE sites.is_active = 1 ORDER BY sites.name ASC')->fetchAll();
+
+    $backupWarnDays = (int) get_setting('backup_warn_days', '7');
+
+    $riskCounts = ['green' => 0, 'yellow' => 0, 'red' => 0, 'unchecked' => 0];
+    $problemSites = [];
+    $renewals = [];
+    $uptimeValues = [];
+    $pluginUpdatesTotal = 0;
+    $themeUpdatesTotal = 0;
+    $coreUpdatesCount = 0;
+    $securityIssuesCount = 0;
+    $oldBackups = [];
+
+    foreach ($sites as $site) {
+        $check = latest_check_for_site((int) $site['id']);
+
+        if (!$check) {
+            $riskCounts['unchecked']++;
+            continue;
+        }
+
+        $riskCounts[$check['risk_level']]++;
+
+        if ($check['risk_level'] !== 'green') {
+            $problemSites[] = [
+                'name' => $site['name'],
+                'url' => $site['url'],
+                'risk_level' => $check['risk_level'],
+                'risk_reason' => $check['risk_reason'],
+            ];
+        }
+
+        $uptime = uptime_percent_for_site((int) $site['id'], 7);
+        if ($uptime !== null) {
+            $uptimeValues[] = $uptime;
+        }
+
+        if (!empty($check['wp_core_latest'])) {
+            $coreUpdatesCount++;
+        }
+        $pluginUpdatesTotal += (int) ($check['wp_plugin_updates_count'] ?? 0);
+        $themeUpdatesTotal += (int) ($check['wp_theme_updates_count'] ?? 0);
+
+        if (security_summary($check)['level'] !== 'green') {
+            $securityIssuesCount++;
+        }
+
+        // Only counted when a native cPanel backup was actually found and is
+        // stale — same conservative rule as compute_risk(), since
+        // 'not_found'/'unsupported'/'error' commonly just mean JetBackup/Plesk.
+        if ($check['backup_status'] === 'ok' && $check['backup_days_old'] !== null && (int) $check['backup_days_old'] > $backupWarnDays) {
+            $oldBackups[] = ['name' => $site['name'], 'days_old' => (int) $check['backup_days_old'], 'last_date' => $check['backup_last_date']];
+        }
+
+        if ($check['ssl_days_left'] !== null && (int) $check['ssl_days_left'] <= 30) {
+            $renewals[] = ['name' => $site['name'], 'type' => 'SSL', 'days_left' => (int) $check['ssl_days_left']];
+        }
+        if ($check['domain_days_left'] !== null && (int) $check['domain_days_left'] <= 30) {
+            $renewals[] = ['name' => $site['name'], 'type' => 'ডোমেইন', 'days_left' => (int) $check['domain_days_left']];
+        }
+        if (!empty($site['hosting_renewal_date'])) {
+            $daysLeft = (int) floor((strtotime($site['hosting_renewal_date']) - time()) / 86400);
+            if ($daysLeft <= 30) {
+                $renewals[] = ['name' => $site['name'], 'type' => 'হোস্টিং', 'days_left' => $daysLeft];
+            }
+        }
+    }
+
+    usort($renewals, fn($a, $b) => $a['days_left'] <=> $b['days_left']);
+    usort($problemSites, fn($a, $b) => ($a['risk_level'] === 'red' ? 0 : 1) <=> ($b['risk_level'] === 'red' ? 0 : 1));
+    usort($oldBackups, fn($a, $b) => $b['days_old'] <=> $a['days_old']);
+
+    return [
+        'generated_at' => date('Y-m-d H:i'),
+        'total_sites' => count($sites),
+        'risk_counts' => $riskCounts,
+        'avg_uptime_7d' => $uptimeValues ? round(array_sum($uptimeValues) / count($uptimeValues), 1) : null,
+        'problem_sites' => $problemSites,
+        'renewals' => $renewals,
+        'plugin_updates_total' => $pluginUpdatesTotal,
+        'theme_updates_total' => $themeUpdatesTotal,
+        'core_updates_count' => $coreUpdatesCount,
+        'security_issues_count' => $securityIssuesCount,
+        'old_backups' => $oldBackups,
+    ];
+}
+
+/**
+ * HTML version of the weekly summary, for the alert email.
+ */
+function weekly_summary_email_html(array $d): string
+{
+    $riskRow = function (string $label, string $color, int $count) {
+        return "<td style=\"padding:10px 14px;text-align:center;\"><div style=\"font-size:22px;font-weight:700;color:{$color}\">{$count}</div><div style=\"font-size:12px;color:#64748b\">{$label}</div></td>";
+    };
+
+    $html = '<div style="font-family:Arial,sans-serif;color:#1e293b;max-width:640px;">';
+    $html .= "<h2 style=\"margin-bottom:4px;\">📊 সাপ্তাহিক সামারি রিপোর্ট</h2>";
+    $html .= "<p style=\"color:#64748b;font-size:13px;margin-top:0;\">তৈরি হয়েছে: {$d['generated_at']}</p>";
+
+    $html .= '<table style="border-collapse:collapse;width:100%;background:#f8fafc;border-radius:8px;margin-bottom:16px;"><tr>';
+    $html .= $riskRow('নিরাপদ', '#059669', $d['risk_counts']['green']);
+    $html .= $riskRow('নজরে রাখুন', '#d97706', $d['risk_counts']['yellow']);
+    $html .= $riskRow('সমস্যা', '#dc2626', $d['risk_counts']['red']);
+    $html .= $riskRow('চেক হয়নি', '#64748b', $d['risk_counts']['unchecked']);
+    $html .= '</tr></table>';
+
+    $html .= '<p>মোট সক্রিয় সাইট: <b>' . $d['total_sites'] . "</b> · গড় আপটাইম (৭ দিন): <b>" . ($d['avg_uptime_7d'] !== null ? $d['avg_uptime_7d'] . '%' : '-') . '</b></p>';
+    $html .= '<p>পেন্ডিং আপডেট: WordPress Core <b>' . $d['core_updates_count'] . "</b>টা সাইটে, প্লাগিন <b>" . $d['plugin_updates_total'] . '</b>টা, থিম <b>' . $d['theme_updates_total'] . '</b>টা · সিকিউরিটি ইস্যু থাকা সাইট: <b>' . $d['security_issues_count'] . '</b>টা</p>';
+
+    if ($d['problem_sites']) {
+        $html .= '<h3 style="margin-bottom:6px;">⚠ সমস্যাযুক্ত সাইট (' . count($d['problem_sites']) . "টা)</h3>";
+        $html .= '<table style="border-collapse:collapse;width:100%;font-size:13px;">';
+        foreach (array_slice($d['problem_sites'], 0, 30) as $p) {
+            $color = $p['risk_level'] === 'red' ? '#dc2626' : '#d97706';
+            $html .= '<tr style="border-bottom:1px solid #e2e8f0;">'
+                . '<td style="padding:6px 8px;color:' . $color . ';font-weight:600;white-space:nowrap;">' . ($p['risk_level'] === 'red' ? '🔴' : '🟡') . ' ' . htmlspecialchars($p['name']) . '</td>'
+                . '<td style="padding:6px 8px;color:#475569;">' . htmlspecialchars($p['risk_reason']) . '</td>'
+                . '</tr>';
+        }
+        $html .= '</table>';
+        if (count($d['problem_sites']) > 30) {
+            $html .= '<p style="color:#64748b;font-size:12px;">... আরও ' . (count($d['problem_sites']) - 30) . "টা, ড্যাশবোর্ডে দেখুন।</p>";
+        }
+    }
+
+    if ($d['renewals']) {
+        $html .= '<h3 style="margin-bottom:6px;">🏷 আগামী ৩০ দিনে মেয়াদ শেষ হবে (' . count($d['renewals']) . "টা)</h3>";
+        $html .= '<table style="border-collapse:collapse;width:100%;font-size:13px;">';
+        foreach (array_slice($d['renewals'], 0, 30) as $r) {
+            $color = $r['days_left'] <= 7 ? '#dc2626' : '#d97706';
+            $html .= '<tr style="border-bottom:1px solid #e2e8f0;">'
+                . '<td style="padding:6px 8px;white-space:nowrap;">' . htmlspecialchars($r['name']) . '</td>'
+                . '<td style="padding:6px 8px;color:#475569;">' . htmlspecialchars($r['type']) . '</td>'
+                . '<td style="padding:6px 8px;color:' . $color . ';font-weight:600;">' . $r['days_left'] . ' দিন</td>'
+                . '</tr>';
+        }
+        $html .= '</table>';
+    }
+
+    if ($d['old_backups']) {
+        $html .= '<h3 style="margin-bottom:6px;">💾 পুরনো cPanel ব্যাকআপ (' . count($d['old_backups']) . "টা)</h3>";
+        $html .= '<p style="color:#64748b;font-size:12px;margin-top:0;">শুধু যেসব সাইটে cPanel-এর নিজস্ব native ব্যাকআপ পাওয়া গেছে কিন্তু পুরনো, তাদেরই দেখানো হচ্ছে — JetBackup/Plesk ব্যবহার করা সাইট এখানে আসবে না।</p>';
+        $html .= '<table style="border-collapse:collapse;width:100%;font-size:13px;">';
+        foreach (array_slice($d['old_backups'], 0, 30) as $b) {
+            $html .= '<tr style="border-bottom:1px solid #e2e8f0;">'
+                . '<td style="padding:6px 8px;white-space:nowrap;">' . htmlspecialchars($b['name']) . '</td>'
+                . '<td style="padding:6px 8px;color:#d97706;font-weight:600;">' . $b['days_old'] . ' দিন আগে (' . htmlspecialchars($b['last_date']) . ')</td>'
+                . '</tr>';
+        }
+        $html .= '</table>';
+    }
+
+    if (!$d['problem_sites'] && !$d['renewals'] && !$d['old_backups']) {
+        $html .= '<p style="color:#059669;">✅ এই সপ্তাহে কোনো সমস্যা বা আসন্ন মেয়াদ-শেষ নেই — সবকিছু ঠিক আছে।</p>';
+    }
+
+    $html .= '</div>';
+    return $html;
+}
+
+/**
+ * Plain-text version for Telegram (HTML parse_mode, but only a small subset
+ * of tags — bold/italic — so this stays much simpler than the email HTML).
+ */
+function weekly_summary_telegram_text(array $d): string
+{
+    $lines = [];
+    $lines[] = '📊 <b>সাপ্তাহিক সামারি রিপোর্ট</b>';
+    $lines[] = "মোট সক্রিয় সাইট: {$d['total_sites']} · গড় আপটাইম (৭ দিন): " . ($d['avg_uptime_7d'] !== null ? $d['avg_uptime_7d'] . '%' : '-');
+    $lines[] = "🟢 নিরাপদ {$d['risk_counts']['green']} · 🟡 নজরে রাখুন {$d['risk_counts']['yellow']} · 🔴 সমস্যা {$d['risk_counts']['red']} · ⚪ চেক হয়নি {$d['risk_counts']['unchecked']}";
+    $lines[] = "আপডেট বাকি: Core {$d['core_updates_count']}, প্লাগিন {$d['plugin_updates_total']}, থিম {$d['theme_updates_total']} · সিকিউরিটি ইস্যু: {$d['security_issues_count']}টা সাইট";
+
+    if ($d['problem_sites']) {
+        $lines[] = '';
+        $lines[] = '<b>⚠ সমস্যাযুক্ত সাইট:</b>';
+        foreach (array_slice($d['problem_sites'], 0, 15) as $p) {
+            $emoji = $p['risk_level'] === 'red' ? '🔴' : '🟡';
+            $lines[] = "{$emoji} {$p['name']}: {$p['risk_reason']}";
+        }
+        if (count($d['problem_sites']) > 15) {
+            $lines[] = '... আরও ' . (count($d['problem_sites']) - 15) . 'টা, ড্যাশবোর্ডে দেখুন।';
+        }
+    }
+
+    if ($d['renewals']) {
+        $lines[] = '';
+        $lines[] = '<b>🏷 আগামী ৩০ দিনে মেয়াদ শেষ হবে:</b>';
+        foreach (array_slice($d['renewals'], 0, 15) as $r) {
+            $lines[] = "{$r['name']} — {$r['type']} {$r['days_left']} দিনে";
+        }
+        if (count($d['renewals']) > 15) {
+            $lines[] = '... আরও ' . (count($d['renewals']) - 15) . 'টা।';
+        }
+    }
+
+    if ($d['old_backups']) {
+        $lines[] = '';
+        $lines[] = '<b>💾 পুরনো cPanel ব্যাকআপ:</b>';
+        foreach (array_slice($d['old_backups'], 0, 15) as $b) {
+            $lines[] = "{$b['name']} — {$b['days_old']} দিন আগে ({$b['last_date']})";
+        }
+        if (count($d['old_backups']) > 15) {
+            $lines[] = '... আরও ' . (count($d['old_backups']) - 15) . 'টা।';
+        }
+    }
+
+    if (!$d['problem_sites'] && !$d['renewals'] && !$d['old_backups']) {
+        $lines[] = '';
+        $lines[] = '✅ এই সপ্তাহে কোনো সমস্যা বা আসন্ন মেয়াদ-শেষ নেই।';
+    }
+
+    return implode("\n", $lines);
+}
+
+/**
+ * Build + send the weekly summary over whichever channels (email/Telegram)
+ * are configured. Safe to call any time — used both by the scheduled cron
+ * run and the "এখনই টেস্ট রিপোর্ট পাঠান" button in settings.php.
+ */
+function send_weekly_summary_now(): array
+{
+    $data = weekly_summary_data();
+    $emailOk = send_alert_email('📊 সাপ্তাহিক সামারি রিপোর্ট', weekly_summary_email_html($data));
+    $telegramOk = telegram_send(weekly_summary_telegram_text($data));
+
+    return ['email_ok' => $emailOk, 'telegram_ok' => $telegramOk, 'data' => $data];
+}
+
+/**
+ * Whether the scheduled (cron) weekly summary should fire right now: the
+ * feature must be enabled, today must be the configured day of week, and it
+ * must not have already been sent today — so running this script daily (or
+ * more than once on the right day) never double-sends.
+ */
+function should_send_weekly_summary(): bool
+{
+    if (get_setting('weekly_summary_enabled', '1') !== '1') {
+        return false;
+    }
+
+    $configuredDay = (int) get_setting('weekly_summary_day', '1');
+    if ((int) date('w') !== $configuredDay) {
+        return false;
+    }
+
+    return get_setting('last_weekly_summary_sent', '') !== date('Y-m-d');
+}
+
+function mark_weekly_summary_sent(): void
+{
+    set_setting('last_weekly_summary_sent', date('Y-m-d'));
+}
+
+/**
+ * Decide whether the cron alert (Telegram/email) should fire for this site's
+ * latest risk level, so that an unchanged red/yellow state doesn't re-alert
+ * on every single cron run. Fires on a state change (e.g. green -> yellow,
+ * yellow -> red) immediately, and otherwise re-fires only every
+ * $repeatHours as a reminder that the issue is still unresolved.
+ */
+function should_send_risk_alert(array $site, string $riskLevel, int $repeatHours): bool
+{
+    if ($riskLevel === 'green') {
+        return false;
+    }
+
+    $lastLevel = $site['last_alert_level'] ?? null;
+    if ($lastLevel !== $riskLevel) {
+        return true;
+    }
+
+    $lastAt = $site['last_alert_at'] ?? null;
+    if ($lastAt === null) {
+        return true;
+    }
+
+    return (time() - strtotime($lastAt)) >= $repeatHours * 3600;
+}
+
+/**
+ * Record that a risk alert was just sent for this site, so the next cron
+ * run can tell whether the state changed or it's time for a repeat reminder.
+ */
+function mark_risk_alert_sent(int $siteId, string $riskLevel): void
+{
+    get_db()->prepare('UPDATE sites SET last_alert_level = ?, last_alert_at = NOW() WHERE id = ?')
+        ->execute([$riskLevel, $siteId]);
+}
+
+/**
+ * Clear a site's alert-dedupe state once it's back to green, so the next
+ * time it turns red/yellow is treated as a fresh state change (alerts
+ * immediately) rather than silently waiting out the repeat interval.
+ */
+function clear_risk_alert_state(int $siteId): void
+{
+    get_db()->prepare('UPDATE sites SET last_alert_level = NULL, last_alert_at = NULL WHERE id = ?')
+        ->execute([$siteId]);
+}
+
+/**
+ * Same dedupe idea as should_send_risk_alert(), but for the hosting-renewal
+ * reminder, which has no "level" to compare — just re-fire every
+ * $repeatHours while the renewal date is within the warning window.
+ */
+function should_send_renewal_alert(array $site, int $repeatHours): bool
+{
+    $lastAt = $site['last_renewal_alert_at'] ?? null;
+    if ($lastAt === null) {
+        return true;
+    }
+
+    return (time() - strtotime($lastAt)) >= $repeatHours * 3600;
+}
+
+function mark_renewal_alert_sent(int $siteId): void
+{
+    get_db()->prepare('UPDATE sites SET last_renewal_alert_at = NOW() WHERE id = ?')
+        ->execute([$siteId]);
 }
 
 function latest_check_for_site(int $siteId): ?array

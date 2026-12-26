@@ -2,11 +2,13 @@
 
 require_once __DIR__ . '/includes/auth.php';
 require_login();
+require_once __DIR__ . '/includes/functions.php';
 
 $passwordError = null;
 $passwordSaved = false;
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'change_password') {
+    verify_csrf();
     $currentPassword = (string) ($_POST['current_password'] ?? '');
     $newPassword = (string) ($_POST['new_password'] ?? '');
     $confirmPassword = (string) ($_POST['confirm_password'] ?? '');
@@ -26,6 +28,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'chang
         $newHash = password_hash($newPassword, PASSWORD_DEFAULT);
         get_db()->prepare('UPDATE users SET password_hash = ? WHERE id = ?')->execute([$newHash, $user['id']]);
         $passwordSaved = true;
+        log_activity('change_own_password', 'নিজের পাসওয়ার্ড পরিবর্তন করেছে।', 'user', (int) $user['id']);
     }
 }
 
@@ -44,6 +47,7 @@ require __DIR__ . '/includes/layout_top.php';
         <?php endif; ?>
 
         <form method="post" class="space-y-4">
+            <?= csrf_field() ?>
             <input type="hidden" name="action" value="change_password">
             <div>
                 <label class="block text-sm text-slate-500 mb-1">বর্তমান পাসওয়ার্ড</label>

@@ -7,6 +7,7 @@ require_once __DIR__ . '/../includes/mailer.php';
 $sites = get_db()->query(sites_select_sql() . ' WHERE sites.is_active = 1')->fetchAll();
 
 $alerts = [];
+$repeatHours = (int) get_setting('alert_repeat_hours', '24');
 
 foreach ($sites as $site) {
     try {
@@ -17,8 +18,16 @@ foreach ($sites as $site) {
     }
 
     if ($check['risk_level'] !== 'green') {
-        $emoji = $check['risk_level'] === 'red' ? '🔴' : '🟡';
-        $alerts[] = "{$emoji} <b>{$site['name']}</b> ({$site['url']})\n{$check['risk_reason']}";
+        // Only alert when the state just changed (e.g. green -> yellow) or
+        // it's been $repeatHours since the last alert for this exact state
+        // — otherwise every cron run would re-send the same alert.
+        if (should_send_risk_alert($site, $check['risk_level'], $repeatHours)) {
+            $emoji = $check['risk_level'] === 'red' ? '🔴' : '🟡';
+            $alerts[] = "{$emoji} <b>{$site['name']}</b> ({$site['url']})\n{$check['risk_reason']}";
+            mark_risk_alert_sent((int) $site['id'], $check['risk_level']);
+        }
+    } else {
+        clear_risk_alert_state((int) $site['id']);
     }
 
     echo "[{$site['name']}] status={$check['http_status']} risk={$check['risk_level']} reason={$check['risk_reason']}\n";
@@ -32,8 +41,9 @@ foreach ($sites as $site) {
         continue;
     }
     $daysLeft = (int) floor((strtotime($site['hosting_renewal_date']) - time()) / 86400);
-    if ($daysLeft <= $hostingWarnDays) {
+    if ($daysLeft <= $hostingWarnDays && should_send_renewal_alert($site, $repeatHours)) {
         $alerts[] = "🏷 <b>{$site['name']}</b> ({$site['url']})\nহোস্টিং রিনিউয়াল {$daysLeft} দিনের মধ্যে ({$site['hosting_renewal_date']})";
+        mark_renewal_alert_sent((int) $site['id']);
     }
 }
 

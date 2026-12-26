@@ -114,6 +114,11 @@ require __DIR__ . '/includes/layout_top.php';
                 <?php $sec = security_summary($check); ?>
                 <div class="text-base font-semibold <?= $sec['level'] === 'red' ? 'text-red-600' : ($sec['level'] === 'yellow' ? 'text-amber-600' : 'text-emerald-600') ?>">🛡 <?= htmlspecialchars($sec['label']) ?></div>
             </div>
+            <div>
+                <div class="text-sm text-slate-400">ব্যাকআপ</div>
+                <?php $backupWarnDays = (int) get_setting('backup_warn_days', '7'); $backupInfo = backup_status_summary($check, $backupWarnDays); ?>
+                <div class="text-base font-semibold <?= $backupInfo['level'] === 'yellow' ? 'text-amber-600' : ($backupInfo['level'] === 'green' ? 'text-emerald-600' : 'text-slate-400') ?>">💾 <?= htmlspecialchars($backupInfo['label']) ?></div>
+            </div>
         </div>
 
         <div class="mt-5">

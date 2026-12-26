@@ -11,6 +11,7 @@ if (is_admin()) {
     $navItems['sites.php'] = ['label' => 'সার্ভার ও সাইট', 'icon' => '🖥️'];
     $navItems['users.php'] = ['label' => 'ইউজার ম্যানেজমেন্ট', 'icon' => '👥'];
     $navItems['settings.php'] = ['label' => 'সেটিংস', 'icon' => '⚙️'];
+    $navItems['activity_log.php'] = ['label' => 'অ্যাক্টিভিটি লগ', 'icon' => '📜'];
 }
 $navItems['account.php'] = ['label' => 'আমার অ্যাকাউন্ট', 'icon' => '🔑'];
 ?>
