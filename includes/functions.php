@@ -1524,3 +1524,77 @@ function uptime_percent_for_site(int $siteId, int $days = 7): ?float
 
     return round(((int) $row['up_count'] / (int) $row['total']) * 100, 1);
 }
+
+/**
+ * Dumps the whole application database to a timestamped .sql file via
+ * mysqldump, then deletes dumps older than the configured retention.
+ * The DB password is passed via a short-lived --defaults-extra-file
+ * rather than on the command line, so it never shows up in the process list.
+ */
+function run_database_backup(): array
+{
+    if (get_setting('backup_enabled', '1') !== '1') {
+        return ['success' => false, 'skipped' => true, 'error' => 'ডেটাবেজ ব্যাকআপ ফিচার বন্ধ আছে (সেটিংস থেকে চালু করুন)।'];
+    }
+
+    $backupDir = rtrim(get_setting('backup_dir', '') ?: (__DIR__ . '/../database/backups'), '/\\');
+    $retentionDays = max(1, (int) get_setting('backup_retention_days', '14'));
+    $mysqldumpPath = get_setting('mysqldump_path', '') ?: 'C:\\xampp\\mysql\\bin\\mysqldump.exe';
+
+    if (!is_dir($backupDir) && !@mkdir($backupDir, 0755, true) && !is_dir($backupDir)) {
+        return ['success' => false, 'error' => "ব্যাকআপ ফোল্ডার তৈরি করা যায়নি: {$backupDir}"];
+    }
+
+    $filename = 'server_management_' . date('Y-m-d_His') . '.sql';
+    $filepath = $backupDir . DIRECTORY_SEPARATOR . $filename;
+    $errFile = $filepath . '.err';
+
+    $defaultsFile = tempnam(sys_get_temp_dir(), 'sm_backup_');
+    file_put_contents($defaultsFile, "[client]\nuser=" . DB_USER . "\npassword=" . DB_PASS . "\nhost=" . DB_HOST . "\n");
+    @chmod($defaultsFile, 0600);
+
+    $cmd = escapeshellarg($mysqldumpPath)
+        . ' --defaults-extra-file=' . escapeshellarg($defaultsFile)
+        . ' --single-transaction --routines --triggers '
+        . escapeshellarg(DB_NAME)
+        . ' > ' . escapeshellarg($filepath)
+        . ' 2> ' . escapeshellarg($errFile);
+
+    exec($cmd, $output, $exitCode);
+    @unlink($defaultsFile);
+
+    $errOutput = file_exists($errFile) ? trim((string) file_get_contents($errFile)) : '';
+    if (file_exists($errFile)) {
+        @unlink($errFile);
+    }
+
+    $success = $exitCode === 0 && file_exists($filepath) && filesize($filepath) > 0;
+    $size = $success ? filesize($filepath) : 0;
+
+    if (!$success && file_exists($filepath)) {
+        @unlink($filepath);
+    }
+
+    $deleted = 0;
+    foreach (glob($backupDir . DIRECTORY_SEPARATOR . 'server_management_*.sql') ?: [] as $oldFile) {
+        if (filemtime($oldFile) < time() - $retentionDays * 86400) {
+            @unlink($oldFile);
+            $deleted++;
+        }
+    }
+
+    if ($success) {
+        set_setting('last_db_backup_at', date('Y-m-d H:i:s'));
+        set_setting('last_db_backup_file', $filename);
+        set_setting('last_db_backup_size', (string) $size);
+    }
+
+    return [
+        'success' => $success,
+        'file' => $filename,
+        'path' => $filepath,
+        'size' => $size,
+        'error' => $errOutput,
+        'deleted' => $deleted,
+    ];
+}

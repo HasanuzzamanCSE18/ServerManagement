@@ -9,9 +9,11 @@ require_once __DIR__ . '/includes/mailer.php';
 $generalSaved = false;
 $emailSaved = false;
 $weeklySummarySaved = false;
+$backupSaved = false;
 $testResult = null;
 $testEmailResult = null;
 $weeklySummaryTestResult = null;
+$backupRunResult = null;
 $action = $_POST['action'] ?? '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -54,6 +56,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($action === 'test_weekly_summary') {
         $weeklySummaryTestResult = send_weekly_summary_now();
         log_activity('test_weekly_summary', 'সাপ্তাহিক সামারি রিপোর্টের টেস্ট পাঠানো হয়েছে।', 'settings');
+    } elseif ($action === 'save_backup') {
+        set_setting('backup_enabled', isset($_POST['backup_enabled']) ? '1' : '0');
+        set_setting('backup_retention_days', (string) max(1, (int) ($_POST['backup_retention_days'] ?? 14)));
+        set_setting('backup_dir', trim($_POST['backup_dir'] ?? ''));
+        $backupSaved = true;
+        log_activity('save_settings', 'ডেটাবেজ ব্যাকআপ সেটিংস আপডেট করা হয়েছে।', 'settings');
+    } elseif ($action === 'run_backup_now') {
+        $backupRunResult = run_database_backup();
+        if (!empty($backupRunResult['skipped'])) {
+            // Feature is turned off; nothing to log.
+        } elseif ($backupRunResult['success']) {
+            log_activity('db_backup', 'ম্যানুয়ালি ডেটাবেজ ব্যাকআপ নেওয়া হয়েছে: ' . $backupRunResult['file']);
+        } else {
+            log_activity('db_backup_failed', 'ম্যানুয়াল ডেটাবেজ ব্যাকআপ ব্যর্থ হয়েছে: ' . $backupRunResult['error']);
+        }
     }
 }
 
@@ -79,12 +96,21 @@ $weeklySummaryEnabledVal = get_setting('weekly_summary_enabled', '1') === '1';
 $weeklySummaryDayVal = (int) get_setting('weekly_summary_day', '1');
 $lastWeeklySummarySentVal = get_setting('last_weekly_summary_sent', '');
 $weekDayLabels = ['রবিবার', 'সোমবার', 'মঙ্গলবার', 'বুধবার', 'বৃহস্পতিবার', 'শুক্রবার', 'শনিবার'];
+$backupEnabledVal = get_setting('backup_enabled', '1') === '1';
+$backupRetentionVal = (int) get_setting('backup_retention_days', '14');
+$backupDirVal = get_setting('backup_dir', '');
+$backupDirDefault = realpath(__DIR__ . '/database/backups') ?: (__DIR__ . '/database/backups');
+$lastBackupAtVal = get_setting('last_db_backup_at', '');
+$lastBackupFileVal = get_setting('last_db_backup_file', '');
+$lastBackupSizeVal = (int) get_setting('last_db_backup_size', '0');
 
 $activeTab = 'general';
 if (in_array($action, ['save_email', 'test_email'], true)) {
     $activeTab = 'email';
 } elseif (in_array($action, ['save_weekly_summary', 'test_weekly_summary'], true)) {
     $activeTab = 'weekly';
+} elseif (in_array($action, ['save_backup', 'run_backup_now'], true)) {
+    $activeTab = 'backup';
 }
 
 require __DIR__ . '/includes/layout_top.php';
@@ -95,6 +121,7 @@ require __DIR__ . '/includes/layout_top.php';
         <button type="button" class="settings-tab-btn px-4 py-2 text-sm font-medium border-b-2 -mb-px" data-tab="general">সাধারণ ও Telegram</button>
         <button type="button" class="settings-tab-btn px-4 py-2 text-sm font-medium border-b-2 -mb-px" data-tab="email">ইমেইল অ্যালার্ট (SMTP)</button>
         <button type="button" class="settings-tab-btn px-4 py-2 text-sm font-medium border-b-2 -mb-px" data-tab="weekly">সাপ্তাহিক রিপোর্ট</button>
+        <button type="button" class="settings-tab-btn px-4 py-2 text-sm font-medium border-b-2 -mb-px" data-tab="backup">ডেটাবেজ ব্যাকআপ</button>
     </div>
 
     <div class="settings-tab-panel" data-tab="general">
@@ -283,6 +310,63 @@ require __DIR__ . '/includes/layout_top.php';
         </form>
 
         <p class="text-sm text-slate-400 mt-4">শেষ স্বয়ংক্রিয় সামারি পাঠানো হয়েছে: <?= $lastWeeklySummarySentVal !== '' ? htmlspecialchars($lastWeeklySummarySentVal) : 'এখনো পাঠানো হয়নি' ?></p>
+    </div>
+    </div>
+
+    <div class="settings-tab-panel" data-tab="backup">
+    <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
+        <h2 class="font-semibold text-lg mb-4">ডেটাবেজ ব্যাকআপ</h2>
+        <p class="text-sm text-slate-500 mb-4">এই সিস্টেমের নিজের ডেটাবেজের (সাইট, সার্ভার, ইউজার, অ্যাক্টিভিটি লগ, খরচ/পেমেন্ট — সব তথ্য) একটা কপি নির্দিষ্ট সময় পরপর স্বয়ংক্রিয়ভাবে সেভ হবে। পুরনো কপি নির্দিষ্ট দিন পর নিজে থেকে মুছে যাবে।</p>
+
+        <?php if ($backupSaved): ?>
+            <div class="bg-emerald-50 text-emerald-700 text-sm p-2 rounded mb-4">সেটিংস সেভ হয়েছে।</div>
+        <?php endif; ?>
+        <?php if ($backupRunResult !== null): ?>
+            <?php if (!empty($backupRunResult['skipped'])): ?>
+                <div class="bg-amber-50 text-amber-700 text-sm p-2 rounded mb-4"><?= htmlspecialchars($backupRunResult['error']) ?></div>
+            <?php elseif ($backupRunResult['success']): ?>
+                <div class="bg-emerald-50 text-emerald-700 text-sm p-2 rounded mb-4">
+                    ব্যাকআপ সফল হয়েছে: <?= htmlspecialchars($backupRunResult['file']) ?> (<?= round($backupRunResult['size'] / 1024, 1) ?> KB)
+                    <?= $backupRunResult['deleted'] > 0 ? ", {$backupRunResult['deleted']}টা পুরনো ব্যাকআপ মুছে ফেলা হয়েছে।" : '' ?>
+                </div>
+            <?php else: ?>
+                <div class="bg-red-50 text-red-700 text-sm p-2 rounded mb-4">ব্যাকআপ ব্যর্থ হয়েছে: <?= htmlspecialchars($backupRunResult['error'] ?: 'অজানা এরর') ?></div>
+            <?php endif; ?>
+        <?php endif; ?>
+
+        <form method="post" class="space-y-4">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="save_backup">
+            <label class="flex items-center gap-2 text-sm">
+                <input type="checkbox" name="backup_enabled" <?= $backupEnabledVal ? 'checked' : '' ?> class="rounded border-slate-300">
+                স্বয়ংক্রিয় ডেটাবেজ ব্যাকআপ সক্রিয় রাখুন
+            </label>
+            <div>
+                <label class="block text-sm text-slate-500 mb-1">কত দিন পরপর পুরনো ব্যাকআপ মুছে যাবে (retention, দিন)</label>
+                <input type="number" name="backup_retention_days" min="1" value="<?= htmlspecialchars((string) $backupRetentionVal) ?>" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+            </div>
+            <div>
+                <label class="block text-sm text-slate-500 mb-1">ব্যাকআপ সেভ হওয়ার ফোল্ডার (ঐচ্ছিক)</label>
+                <input type="text" name="backup_dir" value="<?= htmlspecialchars($backupDirVal) ?>" placeholder="<?= htmlspecialchars($backupDirDefault) ?>" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono">
+                <p class="text-sm text-slate-400 mt-1">খালি রাখলে ডিফল্ট ফোল্ডারে (<code><?= htmlspecialchars($backupDirDefault) ?></code>) সেভ হবে, যেটা ওয়েব থেকে অ্যাক্সেসযোগ্য না। <b>কম্পিউটার নষ্ট হলে এই ফোল্ডারও হারিয়ে যাবে</b> — আসল সুরক্ষার জন্য এখানে Google Drive/OneDrive-এর লোকাল সিঙ্ক ফোল্ডারের একটা পাথ (যেমনঃ <code>C:\Users\আপনারইউজারনেম\Google Drive\sm-backups</code>) বসিয়ে দিন, তাহলে ব্যাকআপ কম্পিউটারের পাশাপাশি ক্লাউডেও অটো-সিঙ্ক হয়ে যাবে।</p>
+            </div>
+            <button class="bg-indigo-600 text-white rounded px-4 py-2 text-sm font-medium hover:bg-indigo-700">সেভ করুন</button>
+        </form>
+
+        <form method="post" class="mt-3">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="run_backup_now">
+            <button class="border border-indigo-600 text-indigo-600 rounded-lg px-4 py-2 text-sm font-medium hover:bg-indigo-50">এখনই ব্যাকআপ নিন</button>
+        </form>
+
+        <div class="mt-6 text-sm text-slate-500 leading-relaxed">
+            <p class="font-semibold mb-1">Windows Task Scheduler-এ শিডিউল করুন:</p>
+            <p>প্রতিদিন রাতে স্বয়ংক্রিয়ভাবে চালানোর জন্য <code>cron/run_backup.bat</code> ফাইলটা Task Scheduler-এ যোগ করুন (ঠিক <code>run_weekly_summary.bat</code>-এর মতোই) — একবার সেট করলে প্রতিদিন নিজে থেকেই ব্যাকআপ নেবে।</p>
+        </div>
+
+        <p class="text-sm text-slate-400 mt-4">
+            শেষ ব্যাকআপ: <?= $lastBackupAtVal !== '' ? htmlspecialchars($lastBackupAtVal) . ' — ' . htmlspecialchars($lastBackupFileVal) . ' (' . round($lastBackupSizeVal / 1024, 1) . ' KB)' : 'এখনো নেওয়া হয়নি' ?>
+        </p>
     </div>
     </div>
 </div>
