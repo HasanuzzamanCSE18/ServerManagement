@@ -1034,15 +1034,37 @@ function log_activity(string $action, string $details = '', ?string $targetType 
         'INSERT INTO activity_log (user_id, username, action, target_type, target_id, details, ip_address)
          VALUES (?, ?, ?, ?, ?, ?, ?)'
     );
-    $stmt->execute([
-        $user['id'] ?? null,
-        $user['username'] ?? 'system',
-        $action,
-        $targetType,
-        $targetId,
-        $details !== '' ? $details : null,
-        $_SERVER['REMOTE_ADDR'] ?? null,
-    ]);
+
+    // The logged-in user's id may belong to an already-deleted account (e.g.
+    // an admin deleted this user while their session was still active) — the
+    // FK would then reject the insert. Never let an audit-log failure take
+    // down the actual page/action, so retry once with user_id = null,
+    // keeping the username snapshot either way.
+    try {
+        $stmt->execute([
+            $user['id'] ?? null,
+            $user['username'] ?? 'system',
+            $action,
+            $targetType,
+            $targetId,
+            $details !== '' ? $details : null,
+            $_SERVER['REMOTE_ADDR'] ?? null,
+        ]);
+    } catch (PDOException $e) {
+        try {
+            $stmt->execute([
+                null,
+                $user['username'] ?? 'system',
+                $action,
+                $targetType,
+                $targetId,
+                $details !== '' ? $details : null,
+                $_SERVER['REMOTE_ADDR'] ?? null,
+            ]);
+        } catch (PDOException $e2) {
+            // Audit logging is best-effort; swallow rather than break the caller.
+        }
+    }
 }
 
 /**
