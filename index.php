@@ -40,7 +40,11 @@ require __DIR__ . '/includes/layout_top.php';
         <h1 class="text-2xl font-bold text-slate-900">ড্যাশবোর্ড</h1>
         <p class="text-sm text-slate-500 mt-1">Hostnin, HexaZN, HostGator — সব সার্ভারের সব সাইট এক জায়গায়</p>
     </div>
-    <a href="bulk_recheck.php" class="bg-indigo-600 text-white rounded-lg px-4 py-2 text-sm font-medium hover:bg-indigo-700 whitespace-nowrap">🔄 সব সাইট রিচেক করুন</a>
+    <div class="flex items-center gap-2 flex-wrap">
+        <a href="bulk_recheck.php" class="bg-indigo-600 text-white rounded-lg px-4 py-2 text-sm font-medium hover:bg-indigo-700 whitespace-nowrap">🔄 সব সাইট রিচেক করুন</a>
+        <a href="export_csv.php" class="bg-white border border-slate-300 text-slate-700 rounded-lg px-4 py-2 text-sm font-medium hover:bg-slate-50 whitespace-nowrap">📊 CSV এক্সপোর্ট</a>
+        <a href="export_print.php" target="_blank" class="bg-white border border-slate-300 text-slate-700 rounded-lg px-4 py-2 text-sm font-medium hover:bg-slate-50 whitespace-nowrap">🖨️ PDF/প্রিন্ট রিপোর্ট</a>
+    </div>
 </div>
 
 <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
