@@ -35,9 +35,12 @@ $domainTypeLabels = ['main' => 'মূল ডোমেইন', 'addon' => 'অ�
 require __DIR__ . '/includes/layout_top.php';
 ?>
 
-<div class="mb-6">
-    <h1 class="text-2xl font-bold text-slate-900">ড্যাশবোর্ড</h1>
-    <p class="text-sm text-slate-500 mt-1">Hostnin, HexaZN, HostGator — সব সার্ভারের সব সাইট এক জায়গায়</p>
+<div class="mb-6 flex items-start justify-between flex-wrap gap-3">
+    <div>
+        <h1 class="text-2xl font-bold text-slate-900">ড্যাশবোর্ড</h1>
+        <p class="text-sm text-slate-500 mt-1">Hostnin, HexaZN, HostGator — সব সার্ভারের সব সাইট এক জায়গায়</p>
+    </div>
+    <a href="bulk_recheck.php" class="bg-indigo-600 text-white rounded-lg px-4 py-2 text-sm font-medium hover:bg-indigo-700 whitespace-nowrap">🔄 সব সাইট রিচেক করুন</a>
 </div>
 
 <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
