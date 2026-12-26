@@ -20,6 +20,44 @@ if (!is_admin() && !in_array($siteId, assigned_site_ids((int) current_user()['id
     exit;
 }
 
+// Payment history is financial data — only admins may log or view it, and
+// only admins can trigger these actions regardless of what a POST claims.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_admin()) {
+    verify_csrf();
+    $action = $_POST['action'] ?? '';
+
+    if ($action === 'log_payment') {
+        $amount = trim($_POST['amount'] ?? '');
+        $currency = trim($_POST['currency'] ?? '') ?: ($site['hosting_cost_currency'] ?? 'BDT');
+        $paidAt = trim($_POST['paid_at'] ?? '') ?: date('Y-m-d');
+        $note = trim($_POST['note'] ?? '');
+
+        if ($amount !== '' && is_numeric($amount)) {
+            get_db()->prepare('INSERT INTO site_payments (site_id, amount, currency, paid_at, note, created_by) VALUES (?, ?, ?, ?, ?, ?)')
+                ->execute([$siteId, $amount, $currency, $paidAt, $note !== '' ? $note : null, (int) current_user()['id']]);
+            log_activity('log_payment', "সাইট #{$siteId}-এর জন্য {$amount} {$currency} পেমেন্ট লগ করা হয়েছে।", 'site', $siteId);
+        }
+        header('Location: site_detail.php?id=' . $siteId . '#payments');
+        exit;
+    } elseif ($action === 'delete_payment') {
+        $paymentId = (int) ($_POST['payment_id'] ?? 0);
+        get_db()->prepare('DELETE FROM site_payments WHERE id = ? AND site_id = ?')->execute([$paymentId, $siteId]);
+        log_activity('delete_payment', "সাইট #{$siteId}-এর একটা পেমেন্ট এন্ট্রি মুছে ফেলা হয়েছে।", 'site', $siteId);
+        header('Location: site_detail.php?id=' . $siteId . '#payments');
+        exit;
+    }
+}
+
+$payments = [];
+if (is_admin()) {
+    $paymentsStmt = get_db()->prepare(
+        'SELECT sp.*, u.username FROM site_payments sp LEFT JOIN users u ON u.id = sp.created_by
+         WHERE sp.site_id = ? ORDER BY sp.paid_at DESC, sp.id DESC'
+    );
+    $paymentsStmt->execute([$siteId]);
+    $payments = $paymentsStmt->fetchAll();
+}
+
 $check = latest_check_for_site($siteId);
 $details = ($check && $check['wp_details_json']) ? json_decode($check['wp_details_json'], true) : null;
 $history = check_history_for_site($siteId, 30);
@@ -299,6 +337,89 @@ require __DIR__ . '/includes/layout_top.php';
     <p class="text-sm text-slate-400 mt-2">শেষ চেক: <?= htmlspecialchars($coreIntegrity['checked_at'] ?? '-') ?></p>
 </div>
 <?php endif; ?>
+<?php endif; ?>
+
+<?php if (is_admin()): ?>
+<div id="payments" class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 mt-6">
+    <h3 class="font-semibold text-lg mb-4">💰 খরচ ও পেমেন্ট ইতিহাস</h3>
+
+    <div class="grid sm:grid-cols-3 gap-4 text-sm mb-5">
+        <div>
+            <div class="text-sm text-slate-400">আনুমানিক খরচ</div>
+            <div class="text-base font-semibold text-slate-800">
+                <?= $site['hosting_cost'] !== null ? htmlspecialchars($site['hosting_cost'] . ' ' . $site['hosting_cost_currency']) : '-' ?>
+            </div>
+        </div>
+        <div>
+            <div class="text-sm text-slate-400">বিলিং চক্র</div>
+            <div class="text-base font-semibold text-slate-800">
+                <?= ['monthly' => 'মাসিক', 'yearly' => 'বাৎসরিক', 'one_time' => 'একবার'][$site['billing_cycle']] ?? '-' ?>
+            </div>
+        </div>
+        <div>
+            <div class="text-sm text-slate-400">পরবর্তী রিনিউয়াল</div>
+            <div class="text-base font-semibold text-slate-800"><?= htmlspecialchars($site['hosting_renewal_date'] ?? 'সেট করা নেই') ?></div>
+        </div>
+    </div>
+    <p class="text-sm text-slate-400 -mt-3 mb-4">আনুমানিক খরচ, চক্র ও রিনিউয়াল ডেট <a href="sites.php" class="text-indigo-600 hover:underline">সার্ভার ও সাইট</a> পেজ থেকে পরিবর্তন করুন।</p>
+
+    <form method="post" class="flex items-end gap-2 flex-wrap mb-5 border-t border-slate-100 pt-4">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="log_payment">
+        <div>
+            <label class="block text-sm text-slate-500 mb-1">পরিমাণ</label>
+            <input type="number" step="0.01" name="amount" required class="border border-slate-300 rounded-lg px-3 py-2 text-sm w-28">
+        </div>
+        <div>
+            <label class="block text-sm text-slate-500 mb-1">মুদ্রা</label>
+            <input type="text" name="currency" value="<?= htmlspecialchars($site['hosting_cost_currency'] ?? 'BDT') ?>" class="border border-slate-300 rounded-lg px-3 py-2 text-sm w-20">
+        </div>
+        <div>
+            <label class="block text-sm text-slate-500 mb-1">তারিখ</label>
+            <input type="date" name="paid_at" value="<?= date('Y-m-d') ?>" class="border border-slate-300 rounded-lg px-3 py-2 text-sm">
+        </div>
+        <div class="flex-1 min-w-[160px]">
+            <label class="block text-sm text-slate-500 mb-1">নোট (ঐচ্ছিক)</label>
+            <input type="text" name="note" placeholder="যেমনঃ ১ বছরের রিনিউয়াল" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+        </div>
+        <button class="bg-indigo-600 text-white rounded-lg px-4 py-2 text-sm font-medium hover:bg-indigo-700">পেমেন্ট লগ করুন</button>
+    </form>
+
+    <?php if ($payments): ?>
+        <table class="w-full text-sm text-left">
+            <thead class="text-slate-400 uppercase text-sm">
+                <tr>
+                    <th class="py-2">তারিখ</th>
+                    <th class="py-2">পরিমাণ</th>
+                    <th class="py-2">নোট</th>
+                    <th class="py-2">লগ করেছে</th>
+                    <th class="py-2"></th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+                <?php foreach ($payments as $p): ?>
+                    <tr>
+                        <td class="py-2"><?= htmlspecialchars($p['paid_at']) ?></td>
+                        <td class="py-2 font-medium"><?= htmlspecialchars($p['amount'] . ' ' . $p['currency']) ?></td>
+                        <td class="py-2 text-slate-500"><?= htmlspecialchars($p['note'] ?? '-') ?></td>
+                        <td class="py-2 text-slate-400"><?= htmlspecialchars($p['username'] ?? 'সিস্টেম') ?></td>
+                        <td class="py-2">
+                            <form method="post" onsubmit="return confirm('এই পেমেন্ট এন্ট্রি মুছে ফেলতে চান?');">
+                                <?= csrf_field() ?>
+                                <input type="hidden" name="action" value="delete_payment">
+                                <input type="hidden" name="payment_id" value="<?= $p['id'] ?>">
+                                <button class="text-red-500 hover:underline text-sm">মুছুন</button>
+                            </form>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+        <p class="text-sm text-slate-500 mt-3">মোট লগ করা পেমেন্ট: <b><?= count($payments) ?></b>টা</p>
+    <?php else: ?>
+        <p class="text-slate-400 text-sm">এখনো কোনো পেমেন্ট লগ করা হয়নি।</p>
+    <?php endif; ?>
+</div>
 <?php endif; ?>
 
 <?php require __DIR__ . '/includes/layout_bottom.php'; ?>

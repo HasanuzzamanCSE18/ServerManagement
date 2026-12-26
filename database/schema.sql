@@ -30,6 +30,9 @@ CREATE TABLE IF NOT EXISTS sites (
     domain_type VARCHAR(20) DEFAULT NULL,
     api_key VARCHAR(100) DEFAULT NULL,
     hosting_renewal_date DATE DEFAULT NULL,
+    hosting_cost DECIMAL(10,2) DEFAULT NULL,
+    hosting_cost_currency VARCHAR(10) NOT NULL DEFAULT 'BDT',
+    billing_cycle ENUM('monthly', 'yearly', 'one_time') DEFAULT NULL,
     notes TEXT,
     is_active TINYINT(1) NOT NULL DEFAULT 1,
     last_alert_level ENUM('green','yellow','red') DEFAULT NULL,
@@ -91,6 +94,21 @@ CREATE TABLE IF NOT EXISTS user_sites (
     PRIMARY KEY (user_id, site_id),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
     FOREIGN KEY (site_id) REFERENCES sites(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- Actual payments logged against a site's hosting cost, for budgeting/history.
+CREATE TABLE IF NOT EXISTS site_payments (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    site_id INT NOT NULL,
+    amount DECIMAL(10,2) NOT NULL,
+    currency VARCHAR(10) NOT NULL DEFAULT 'BDT',
+    paid_at DATE NOT NULL,
+    note VARCHAR(255) NULL,
+    created_by INT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (site_id) REFERENCES sites(id) ON DELETE CASCADE,
+    FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL,
+    INDEX (site_id)
 ) ENGINE=InnoDB;
 
 -- Audit trail of who changed what — users.php, sites.php, settings.php and

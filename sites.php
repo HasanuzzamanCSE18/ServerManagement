@@ -141,8 +141,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($action === 'set_renewal') {
         $id = (int) ($_POST['id'] ?? 0);
         $renewalDate = trim($_POST['hosting_renewal_date'] ?? '');
-        $db->prepare('UPDATE sites SET hosting_renewal_date = ? WHERE id = ?')->execute([$renewalDate !== '' ? $renewalDate : null, $id]);
-        log_activity('set_renewal', "সাইট #{$id}-এর হোস্টিং রিনিউয়াল ডেট সেট হয়েছে: " . ($renewalDate !== '' ? $renewalDate : 'খালি'), 'site', $id);
+        $cost = trim($_POST['hosting_cost'] ?? '');
+        $currency = trim($_POST['hosting_cost_currency'] ?? '') ?: 'BDT';
+        $cycle = in_array($_POST['billing_cycle'] ?? '', ['monthly', 'yearly', 'one_time'], true) ? $_POST['billing_cycle'] : null;
+
+        $db->prepare('UPDATE sites SET hosting_renewal_date = ?, hosting_cost = ?, hosting_cost_currency = ?, billing_cycle = ? WHERE id = ?')
+            ->execute([$renewalDate !== '' ? $renewalDate : null, $cost !== '' ? $cost : null, $currency, $cycle, $id]);
+        log_activity('set_renewal', "সাইট #{$id}-এর হোস্টিং রিনিউয়াল/খরচ সেট হয়েছে: " . ($renewalDate !== '' ? $renewalDate : 'খালি') . ($cost !== '' ? ", {$cost} {$currency}" : ''), 'site', $id);
         header('Location: sites.php');
         exit;
     } elseif ($action === 'regenerate_key') {
@@ -411,11 +416,19 @@ require __DIR__ . '/includes/layout_top.php';
                             <button class="text-sm text-amber-600 hover:underline mt-1">নতুন key বানান</button>
                         </form>
                     <?php endif; ?>
-                    <form method="post" class="flex items-center gap-1 mt-2">
+                    <form method="post" class="flex items-center gap-1 mt-2 flex-wrap">
                         <?= csrf_field() ?>
                         <input type="hidden" name="action" value="set_renewal">
                         <input type="hidden" name="id" value="<?= $site['id'] ?>">
-                        <input type="date" name="hosting_renewal_date" value="<?= htmlspecialchars($site['hosting_renewal_date'] ?? '') ?>" class="text-sm border rounded px-2 py-1">
+                        <input type="date" name="hosting_renewal_date" value="<?= htmlspecialchars($site['hosting_renewal_date'] ?? '') ?>" class="text-sm border rounded px-2 py-1" title="হোস্টিং রিনিউয়াল ডেট">
+                        <input type="number" step="0.01" name="hosting_cost" value="<?= htmlspecialchars($site['hosting_cost'] ?? '') ?>" placeholder="খরচ" class="text-sm border rounded px-2 py-1 w-20" title="খরচ">
+                        <input type="text" name="hosting_cost_currency" value="<?= htmlspecialchars($site['hosting_cost_currency'] ?? 'BDT') ?>" placeholder="মুদ্রা" class="text-sm border rounded px-2 py-1 w-14" title="মুদ্রা (যেমন BDT, USD)">
+                        <select name="billing_cycle" class="text-sm border rounded px-1 py-1" title="বিলিং চক্র">
+                            <option value="">চক্র?</option>
+                            <option value="monthly" <?= $site['billing_cycle'] === 'monthly' ? 'selected' : '' ?>>মাসিক</option>
+                            <option value="yearly" <?= $site['billing_cycle'] === 'yearly' ? 'selected' : '' ?>>বাৎসরিক</option>
+                            <option value="one_time" <?= $site['billing_cycle'] === 'one_time' ? 'selected' : '' ?>>একবার</option>
+                        </select>
                         <button class="text-sm text-indigo-600 hover:underline">সেভ</button>
                     </form>
                     <div class="flex items-center gap-4 text-sm mt-2">
@@ -446,7 +459,7 @@ require __DIR__ . '/includes/layout_top.php';
                     <tr>
                         <th class="px-3 py-2.5">নাম</th>
                         <th class="px-3 py-2.5">CMS / API Key</th>
-                        <th class="px-3 py-2.5 hidden xl:table-cell">হোস্টিং রিনিউয়াল</th>
+                        <th class="px-3 py-2.5 hidden xl:table-cell">হোস্টিং রিনিউয়াল/খরচ</th>
                         <th class="px-3 py-2.5 hidden xl:table-cell">স্ট্যাটাস</th>
                         <th class="px-3 py-2.5">অ্যাকশন</th>
                     </tr>
@@ -487,11 +500,21 @@ require __DIR__ . '/includes/layout_top.php';
                             <?php endif; ?>
                         </td>
                         <td class="px-3 py-3 hidden xl:table-cell">
-                            <form method="post" class="flex items-center gap-1">
+                            <form method="post" class="flex flex-col items-start gap-1">
                                 <?= csrf_field() ?>
                         <input type="hidden" name="action" value="set_renewal">
                                 <input type="hidden" name="id" value="<?= $site['id'] ?>">
-                                <input type="date" name="hosting_renewal_date" value="<?= htmlspecialchars($site['hosting_renewal_date'] ?? '') ?>" class="text-sm border rounded px-2 py-1">
+                                <input type="date" name="hosting_renewal_date" value="<?= htmlspecialchars($site['hosting_renewal_date'] ?? '') ?>" class="text-sm border rounded px-2 py-1 w-full" title="হোস্টিং রিনিউয়াল ডেট">
+                                <div class="flex items-center gap-1">
+                                    <input type="number" step="0.01" name="hosting_cost" value="<?= htmlspecialchars($site['hosting_cost'] ?? '') ?>" placeholder="খরচ" class="text-sm border rounded px-2 py-1 w-16" title="খরচ">
+                                    <input type="text" name="hosting_cost_currency" value="<?= htmlspecialchars($site['hosting_cost_currency'] ?? 'BDT') ?>" placeholder="মুদ্রা" class="text-sm border rounded px-2 py-1 w-12" title="মুদ্রা">
+                                </div>
+                                <select name="billing_cycle" class="text-sm border rounded px-1 py-1 w-full" title="বিলিং চক্র">
+                                    <option value="">চক্র?</option>
+                                    <option value="monthly" <?= $site['billing_cycle'] === 'monthly' ? 'selected' : '' ?>>মাসিক</option>
+                                    <option value="yearly" <?= $site['billing_cycle'] === 'yearly' ? 'selected' : '' ?>>বাৎসরিক</option>
+                                    <option value="one_time" <?= $site['billing_cycle'] === 'one_time' ? 'selected' : '' ?>>একবার</option>
+                                </select>
                                 <button class="text-sm text-indigo-600 hover:underline">সেভ</button>
                             </form>
                         </td>
