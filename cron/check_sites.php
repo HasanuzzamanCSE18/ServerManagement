@@ -66,3 +66,8 @@ if (!empty($alerts)) {
     telegram_send($message);
     send_alert_email('⚠️ Site Monitor Alert', nl2br($message));
 }
+
+// Marks this run as having completed — the dashboard's cron health badge
+// reads this to warn if the scheduled check ever silently stops running.
+set_setting('last_check_run_at', date('Y-m-d H:i:s'));
+set_setting('last_check_sites_count', (string) count($sites));

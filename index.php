@@ -31,6 +31,7 @@ foreach ($sites as $site) {
 asort($serverOptions);
 
 $domainTypeLabels = ['main' => 'মূল ডোমেইন', 'addon' => 'অ্যাডঅন', 'sub' => 'সাবডোমেইন', 'parked' => 'পার্কড'];
+$cronHealth = cron_health_status();
 
 require __DIR__ . '/includes/layout_top.php';
 ?>
@@ -46,6 +47,21 @@ require __DIR__ . '/includes/layout_top.php';
         <a href="export_print.php" target="_blank" class="bg-white border border-slate-300 text-slate-700 rounded-lg px-4 py-2 text-sm font-medium hover:bg-slate-50 whitespace-nowrap">🖨️ PDF/প্রিন্ট রিপোর্ট</a>
     </div>
 </div>
+
+<?php if ($cronHealth['stale']): ?>
+    <div class="bg-red-50 border border-red-200 text-red-700 text-sm rounded-xl p-3 mb-6 flex items-center gap-2">
+        <span>⚠️</span>
+        <span>
+            সাইট চেক করার cron ঠিকমতো চলছে বলে মনে হচ্ছে না —
+            <?= $cronHealth['last_at'] !== null
+                    ? 'শেষবার চলেছে ' . $cronHealth['minutes_ago'] . ' মিনিট আগে'
+                    : 'এখনো একবারও চলেনি' ?>,
+            অথচ প্রতি <?= $cronHealth['interval_minutes'] ?> মিনিটে চলার কথা। Windows Task Scheduler আর <code>cron/logs/cron.log</code> চেক করুন।
+        </span>
+    </div>
+<?php else: ?>
+    <p class="text-sm text-slate-400 mb-6">✅ সাইট চেক cron ঠিকমতো চলছে — শেষবার চলেছে <?= $cronHealth['minutes_ago'] ?> মিনিট আগে<?= $cronHealth['sites_checked'] !== null ? " ({$cronHealth['sites_checked']}টা সাইট)" : '' ?>।</p>
+<?php endif; ?>
 
 <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
     <button type="button" class="summary-card text-left bg-white rounded-xl shadow-sm border border-slate-200 p-4 hover:border-emerald-300" data-risk="green">

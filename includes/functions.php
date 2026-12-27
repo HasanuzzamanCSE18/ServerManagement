@@ -1598,3 +1598,37 @@ function run_database_backup(): array
         'deleted' => $deleted,
     ];
 }
+
+/**
+ * Whether the hourly site-check cron (cron/check_sites.php) is actually
+ * still running. The cron itself is what the dashboard's alerts depend
+ * on, so a silent failure here (Task Scheduler disabled, PHP error, a
+ * rebooted server) would otherwise go unnoticed until a site broke and
+ * nobody got warned.
+ */
+function cron_health_status(): array
+{
+    $lastAt = get_setting('last_check_run_at', '');
+    $intervalMinutes = max(1, (int) get_setting('check_interval_minutes', '60'));
+    $sitesChecked = get_setting('last_check_sites_count', '');
+
+    if ($lastAt === '') {
+        return [
+            'last_at' => null,
+            'minutes_ago' => null,
+            'stale' => true,
+            'interval_minutes' => $intervalMinutes,
+            'sites_checked' => null,
+        ];
+    }
+
+    $minutesAgo = (int) floor((time() - strtotime($lastAt)) / 60);
+
+    return [
+        'last_at' => $lastAt,
+        'minutes_ago' => $minutesAgo,
+        'stale' => $minutesAgo > $intervalMinutes * 2,
+        'interval_minutes' => $intervalMinutes,
+        'sites_checked' => $sitesChecked !== '' ? (int) $sitesChecked : null,
+    ];
+}

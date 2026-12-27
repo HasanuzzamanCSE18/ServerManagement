@@ -27,6 +27,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         set_setting('hosting_renewal_warn_days', (string)(int)($_POST['hosting_renewal_warn_days'] ?? 14));
         set_setting('alert_repeat_hours', (string)max(1, (int)($_POST['alert_repeat_hours'] ?? 24)));
         set_setting('backup_warn_days', (string)(int)($_POST['backup_warn_days'] ?? 7));
+        set_setting('check_interval_minutes', (string) max(1, (int) ($_POST['check_interval_minutes'] ?? 60)));
         set_setting('magento_latest_version', trim($_POST['magento_latest_version'] ?? ''));
         set_setting('google_safe_browsing_api_key', trim($_POST['google_safe_browsing_api_key'] ?? ''));
         $generalSaved = true;
@@ -82,6 +83,7 @@ $domainWarnVal = get_setting('domain_warn_days', '30');
 $hostingWarnVal = get_setting('hosting_renewal_warn_days', '14');
 $alertRepeatHoursVal = get_setting('alert_repeat_hours', '24');
 $backupWarnDaysVal = get_setting('backup_warn_days', '7');
+$checkIntervalVal = get_setting('check_interval_minutes', '60');
 $magentoLatestVal = get_setting('magento_latest_version', '');
 $safeBrowsingKeyVal = get_setting('google_safe_browsing_api_key', '');
 $smtpHostVal = get_setting('smtp_host', '');
@@ -173,6 +175,11 @@ require __DIR__ . '/includes/layout_top.php';
                 <label class="block text-sm text-slate-500 mb-1">cPanel native ব্যাকআপ কত দিন পুরনো হলে Warning (দিন)</label>
                 <input type="number" name="backup_warn_days" min="1" value="<?= htmlspecialchars($backupWarnDaysVal) ?>" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
                 <p class="text-sm text-slate-400 mt-1">এটা শুধু cPanel-এর নিজস্ব "Backup" ফিচার (WHM-এর pkgacct ব্যাকআপ) দেখতে পায় — JetBackup বা অন্য থার্ড-পার্টি ব্যাকআপ সিস্টেম ব্যবহার করলে এই চেক "পাওয়া যায়নি" দেখাবে, যার মানে এই না যে ব্যাকআপ আসলেই নেই। cPanel API token-এ "Backup" স্কোপ যোগ করা থাকলেই এটা কাজ করবে — সাইট পেজে প্রতিটা সাইটের বিস্তারিততে দেখা যাবে।</p>
+            </div>
+            <div>
+                <label class="block text-sm text-slate-500 mb-1">Site check cron কত মিনিট পরপর চলার কথা (Windows Task Scheduler-এর সাথে মিলিয়ে)</label>
+                <input type="number" name="check_interval_minutes" min="1" value="<?= htmlspecialchars($checkIntervalVal) ?>" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+                <p class="text-sm text-slate-400 mt-1">ড্যাশবোর্ডে একটা ছোট ইন্ডিকেটর দেখাবে cron শেষ কবে চলেছে। এই সময়ের দ্বিগুণের বেশি সময় পার হয়ে গেলে ওটা Warning দেখাবে — মানে cron (Task Scheduler) হয়তো বন্ধ হয়ে গেছে বা এরর দিচ্ছে।</p>
             </div>
             <div>
                 <label class="block text-sm text-slate-500 mb-1">Magento সর্বশেষ স্টেবল ভার্সন (ঐচ্ছিক, ম্যানুয়ালি আপডেট করতে হবে)</label>
