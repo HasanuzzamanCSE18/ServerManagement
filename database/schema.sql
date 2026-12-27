@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS sites (
     hosting_cost DECIMAL(10,2) DEFAULT NULL,
     hosting_cost_currency VARCHAR(10) NOT NULL DEFAULT 'BDT',
     billing_cycle ENUM('monthly', 'yearly', 'one_time') DEFAULT NULL,
+    share_token VARCHAR(64) DEFAULT NULL UNIQUE,
     notes TEXT,
     is_active TINYINT(1) NOT NULL DEFAULT 1,
     last_alert_level ENUM('green','yellow','red') DEFAULT NULL,

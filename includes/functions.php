@@ -1691,3 +1691,36 @@ function cron_health_status(): array
         'sites_checked' => $sitesChecked !== '' ? (int) $sitesChecked : null,
     ];
 }
+
+/**
+ * Turns on (or regenerates) a site's read-only client share link and
+ * returns the new token. Long and random enough that it isn't
+ * practically guessable — this token is the only thing standing between
+ * a stranger and the share page, since that page itself needs no login.
+ */
+function generate_site_share_token(int $siteId): string
+{
+    $token = bin2hex(random_bytes(24));
+    get_db()->prepare('UPDATE sites SET share_token = ? WHERE id = ?')->execute([$token, $siteId]);
+    return $token;
+}
+
+function revoke_site_share_token(int $siteId): void
+{
+    get_db()->prepare('UPDATE sites SET share_token = NULL WHERE id = ?')->execute([$siteId]);
+}
+
+/**
+ * Looks up a site by its share token for the public share page. Selects
+ * only fields safe to hand to someone with no login — never the
+ * sites_select_sql() join, which carries cPanel/Plesk credentials.
+ */
+function site_by_share_token(string $token): ?array
+{
+    $stmt = get_db()->prepare(
+        'SELECT id, name, url, hosting_renewal_date FROM sites WHERE share_token = ? AND is_active = 1'
+    );
+    $stmt->execute([$token]);
+    $row = $stmt->fetch();
+    return $row ?: null;
+}

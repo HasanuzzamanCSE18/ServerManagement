@@ -172,6 +172,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         log_activity('delete_site', "সাইট \"{$siteName}\" ডিলিট করা হয়েছে।", 'site', $id);
         header('Location: sites.php');
         exit;
+    } elseif ($action === 'create_share_link') {
+        $id = (int) ($_POST['id'] ?? 0);
+        generate_site_share_token($id);
+        log_activity('create_share_link', "সাইট #{$id}-এর জন্য ক্লায়েন্ট শেয়ার লিংক তৈরি/রিজেনারেট করা হয়েছে।", 'site', $id);
+        header('Location: sites.php');
+        exit;
+    } elseif ($action === 'revoke_share_link') {
+        $id = (int) ($_POST['id'] ?? 0);
+        revoke_site_share_token($id);
+        log_activity('revoke_share_link', "সাইট #{$id}-এর ক্লায়েন্ট শেয়ার লিংক বন্ধ করা হয়েছে।", 'site', $id);
+        header('Location: sites.php');
+        exit;
     }
 }
 
@@ -181,6 +193,9 @@ $sitesByServer = [];
 foreach ($allSites as $s) {
     $sitesByServer[$s['server_id']][] = $s;
 }
+
+$shareBaseUrl = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off' ? 'https' : 'http')
+    . '://' . $_SERVER['HTTP_HOST'] . rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'])), '/') . '/share.php?token=';
 
 require __DIR__ . '/includes/layout_top.php';
 ?>
@@ -431,6 +446,35 @@ require __DIR__ . '/includes/layout_top.php';
                         </select>
                         <button class="text-sm text-indigo-600 hover:underline">সেভ</button>
                     </form>
+                    <div class="mt-2">
+                        <?php if ($site['share_token']): ?>
+                            <div class="flex items-center gap-1 flex-wrap">
+                                <input type="text" readonly value="<?= htmlspecialchars($shareBaseUrl . $site['share_token']) ?>" class="text-sm font-mono border rounded px-2 py-1 w-full" onclick="this.select()">
+                                <button type="button" onclick="navigator.clipboard.writeText('<?= htmlspecialchars($shareBaseUrl . $site['share_token']) ?>')" class="text-sm text-indigo-600 hover:underline">কপি</button>
+                            </div>
+                            <div class="flex items-center gap-3 mt-1">
+                                <form method="post" class="inline" onsubmit="return confirm('লিংক রিজেনারেট করলে পুরোনো লিংক আর কাজ করবে না। নিশ্চিত?');">
+                                    <?= csrf_field() ?>
+                                    <input type="hidden" name="action" value="create_share_link">
+                                    <input type="hidden" name="id" value="<?= $site['id'] ?>">
+                                    <button class="text-sm text-amber-600 hover:underline">রিজেনারেট</button>
+                                </form>
+                                <form method="post" class="inline" onsubmit="return confirm('শেয়ার লিংক বন্ধ করতে চান?');">
+                                    <?= csrf_field() ?>
+                                    <input type="hidden" name="action" value="revoke_share_link">
+                                    <input type="hidden" name="id" value="<?= $site['id'] ?>">
+                                    <button class="text-sm text-red-500 hover:underline">বন্ধ করুন</button>
+                                </form>
+                            </div>
+                        <?php else: ?>
+                            <form method="post" class="inline">
+                                <?= csrf_field() ?>
+                                <input type="hidden" name="action" value="create_share_link">
+                                <input type="hidden" name="id" value="<?= $site['id'] ?>">
+                                <button class="text-sm text-indigo-600 hover:underline">🔗 ক্লায়েন্ট শেয়ার লিংক তৈরি করুন</button>
+                            </form>
+                        <?php endif; ?>
+                    </div>
                     <div class="flex items-center gap-4 text-sm mt-2">
                         <a href="site_detail.php?id=<?= $site['id'] ?>" class="text-indigo-600 hover:underline">বিস্তারিত</a>
                         <form method="post" class="inline">
@@ -521,20 +565,51 @@ require __DIR__ . '/includes/layout_top.php';
                         <td class="px-3 py-3 hidden xl:table-cell">
                             <?= $site['is_active'] ? '<span class="text-emerald-600">সক্রিয়</span>' : '<span class="text-slate-400">বন্ধ</span>' ?>
                         </td>
-                        <td class="px-3 py-3 space-x-2 whitespace-nowrap">
-                            <a href="site_detail.php?id=<?= $site['id'] ?>" class="text-indigo-600 hover:underline">বিস্তারিত</a>
-                            <form method="post" class="inline">
-                                <?= csrf_field() ?>
+                        <td class="px-3 py-3 whitespace-nowrap">
+                            <div class="space-x-2">
+                                <a href="site_detail.php?id=<?= $site['id'] ?>" class="text-indigo-600 hover:underline">বিস্তারিত</a>
+                                <form method="post" class="inline">
+                                    <?= csrf_field() ?>
                         <input type="hidden" name="action" value="toggle">
-                                <input type="hidden" name="id" value="<?= $site['id'] ?>">
-                                <button class="text-slate-500 hover:underline"><?= $site['is_active'] ? 'বন্ধ করুন' : 'চালু করুন' ?></button>
-                            </form>
-                            <form method="post" class="inline" onsubmit="return confirm('সাইটটি মুছে ফেলতে চান?');">
-                                <?= csrf_field() ?>
+                                    <input type="hidden" name="id" value="<?= $site['id'] ?>">
+                                    <button class="text-slate-500 hover:underline"><?= $site['is_active'] ? 'বন্ধ করুন' : 'চালু করুন' ?></button>
+                                </form>
+                                <form method="post" class="inline" onsubmit="return confirm('সাইটটি মুছে ফেলতে চান?');">
+                                    <?= csrf_field() ?>
                         <input type="hidden" name="action" value="delete_site">
-                                <input type="hidden" name="id" value="<?= $site['id'] ?>">
-                                <button class="text-red-500 hover:underline">মুছুন</button>
-                            </form>
+                                    <input type="hidden" name="id" value="<?= $site['id'] ?>">
+                                    <button class="text-red-500 hover:underline">মুছুন</button>
+                                </form>
+                            </div>
+                            <div class="mt-1.5">
+                                <?php if ($site['share_token']): ?>
+                                    <div class="flex items-center gap-1 flex-wrap">
+                                        <input type="text" readonly value="<?= htmlspecialchars($shareBaseUrl . $site['share_token']) ?>" class="text-sm font-mono border rounded px-2 py-1 w-40" onclick="this.select()">
+                                        <button type="button" onclick="navigator.clipboard.writeText('<?= htmlspecialchars($shareBaseUrl . $site['share_token']) ?>')" class="text-sm text-indigo-600 hover:underline">কপি</button>
+                                    </div>
+                                    <div class="flex items-center gap-2 mt-1">
+                                        <form method="post" class="inline" onsubmit="return confirm('লিংক রিজেনারেট করলে পুরোনো লিংক আর কাজ করবে না। নিশ্চিত?');">
+                                            <?= csrf_field() ?>
+                                            <input type="hidden" name="action" value="create_share_link">
+                                            <input type="hidden" name="id" value="<?= $site['id'] ?>">
+                                            <button class="text-sm text-amber-600 hover:underline">রিজেনারেট</button>
+                                        </form>
+                                        <form method="post" class="inline" onsubmit="return confirm('শেয়ার লিংক বন্ধ করতে চান?');">
+                                            <?= csrf_field() ?>
+                                            <input type="hidden" name="action" value="revoke_share_link">
+                                            <input type="hidden" name="id" value="<?= $site['id'] ?>">
+                                            <button class="text-sm text-red-500 hover:underline">বন্ধ করুন</button>
+                                        </form>
+                                    </div>
+                                <?php else: ?>
+                                    <form method="post" class="inline">
+                                        <?= csrf_field() ?>
+                                        <input type="hidden" name="action" value="create_share_link">
+                                        <input type="hidden" name="id" value="<?= $site['id'] ?>">
+                                        <button class="text-sm text-indigo-600 hover:underline">🔗 শেয়ার লিংক তৈরি করুন</button>
+                                    </form>
+                                <?php endif; ?>
+                            </div>
                         </td>
                     </tr>
                 <?php endforeach; ?>
