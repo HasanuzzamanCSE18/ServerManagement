@@ -14,7 +14,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $username = trim($_POST['username'] ?? '');
     $password = (string) ($_POST['password'] ?? '');
 
-    $lockedSeconds = login_locked_seconds_left();
+    $lockedSeconds = login_locked_seconds_left($username);
     if ($lockedSeconds > 0) {
         $error = "অনেকবার ভুল চেষ্টা হয়েছে। {$lockedSeconds} সেকেন্ড পরে আবার চেষ্টা করুন।";
     } elseif (attempt_login($username, $password)) {

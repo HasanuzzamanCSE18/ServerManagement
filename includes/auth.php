@@ -45,12 +45,55 @@ function require_admin(): void
     }
 }
 
+function login_client_ip(): string
+{
+    return (string) ($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0');
+}
+
+/**
+ * How many failed attempts against this username or from this IP in the
+ * last LOGIN_LOCKOUT_SECONDS. Kept in the database (not the session) so a
+ * script can't reset its own lockout by simply dropping the session cookie.
+ */
+function recent_failed_login_count(string $username, string $ip): int
+{
+    $stmt = get_db()->prepare(
+        'SELECT COUNT(*) AS c FROM login_attempts
+         WHERE created_at >= DATE_SUB(NOW(), INTERVAL ' . LOGIN_LOCKOUT_SECONDS . ' SECOND)
+               AND (username = ? OR ip_address = ?)'
+    );
+    $stmt->execute([$username, $ip]);
+    return (int) $stmt->fetch()['c'];
+}
+
+function login_locked_seconds_left(string $username): int
+{
+    $ip = login_client_ip();
+    if (recent_failed_login_count($username, $ip) < LOGIN_MAX_ATTEMPTS) {
+        return 0;
+    }
+
+    $stmt = get_db()->prepare(
+        'SELECT MAX(created_at) AS last_at FROM login_attempts
+         WHERE created_at >= DATE_SUB(NOW(), INTERVAL ' . LOGIN_LOCKOUT_SECONDS . ' SECOND)
+               AND (username = ? OR ip_address = ?)'
+    );
+    $stmt->execute([$username, $ip]);
+    $lastAt = $stmt->fetch()['last_at'];
+    if (!$lastAt) {
+        return 0;
+    }
+
+    return max(0, LOGIN_LOCKOUT_SECONDS - (time() - strtotime($lastAt)));
+}
+
 function attempt_login(string $username, string $password): bool
 {
-    $attempts = $_SESSION['login_attempts'] ?? 0;
-    $lockedUntil = $_SESSION['login_locked_until'] ?? 0;
+    // Opportunistic cleanup — no cron needed for a table this small.
+    get_db()->exec('DELETE FROM login_attempts WHERE created_at < DATE_SUB(NOW(), INTERVAL 1 DAY)');
 
-    if ($lockedUntil > time()) {
+    $ip = login_client_ip();
+    if (login_locked_seconds_left($username) > 0) {
         return false;
     }
 
@@ -60,24 +103,14 @@ function attempt_login(string $username, string $password): bool
 
     if ($user && password_verify($password, $user['password_hash'])) {
         $_SESSION['user'] = ['id' => $user['id'], 'username' => $user['username'], 'role' => $user['role']];
-        unset($_SESSION['login_attempts'], $_SESSION['login_locked_until']);
+        get_db()->prepare('DELETE FROM login_attempts WHERE username = ? OR ip_address = ?')->execute([$username, $ip]);
         session_regenerate_id(true);
         return true;
     }
 
-    $attempts++;
-    $_SESSION['login_attempts'] = $attempts;
-    if ($attempts >= LOGIN_MAX_ATTEMPTS) {
-        $_SESSION['login_locked_until'] = time() + LOGIN_LOCKOUT_SECONDS;
-    }
+    get_db()->prepare('INSERT INTO login_attempts (username, ip_address) VALUES (?, ?)')->execute([$username, $ip]);
 
     return false;
-}
-
-function login_locked_seconds_left(): int
-{
-    $lockedUntil = $_SESSION['login_locked_until'] ?? 0;
-    return max(0, $lockedUntil - time());
 }
 
 function logout_user(): void
