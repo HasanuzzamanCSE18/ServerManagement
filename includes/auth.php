@@ -3,6 +3,22 @@
 require_once __DIR__ . '/db.php';
 
 if (session_status() === PHP_SESSION_NONE) {
+    // Cookie hardening: JS can't read the session cookie (httponly), it's
+    // never sent on a cross-site request (samesite=Lax, enough for this
+    // app since it has no cross-site flows to allow), only sent over
+    // HTTPS once the site is actually served over HTTPS (secure — forcing
+    // it unconditionally would break login on today's plain-HTTP/localhost
+    // setup, since the browser would then silently refuse to send the
+    // cookie at all), and a client can't invent its own session id
+    // (use_strict_mode).
+    ini_set('session.use_strict_mode', '1');
+    session_set_cookie_params([
+        'lifetime' => 0,
+        'path' => '/',
+        'httponly' => true,
+        'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
+        'samesite' => 'Lax',
+    ]);
     session_start();
 }
 
