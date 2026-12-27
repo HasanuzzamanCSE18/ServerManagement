@@ -1495,6 +1495,36 @@ function latest_check_for_site(int $siteId): ?array
 }
 
 /**
+ * Latest check for every given site in one query (site_id => check row),
+ * instead of one query per site — used by the dashboard and exports,
+ * which would otherwise run a separate latest_check_for_site() per row.
+ */
+function latest_checks_for_sites(array $siteIds): array
+{
+    $siteIds = array_values(array_unique(array_map('intval', $siteIds)));
+    if (!$siteIds) {
+        return [];
+    }
+
+    $placeholders = implode(',', array_fill(0, count($siteIds), '?'));
+    $stmt = get_db()->prepare(
+        "SELECT * FROM (
+             SELECT sc.*, ROW_NUMBER() OVER (PARTITION BY sc.site_id ORDER BY sc.checked_at DESC) AS rn
+             FROM site_checks sc
+             WHERE sc.site_id IN ($placeholders)
+         ) ranked WHERE ranked.rn = 1"
+    );
+    $stmt->execute($siteIds);
+
+    $result = [];
+    foreach ($stmt->fetchAll() as $row) {
+        unset($row['rn']);
+        $result[(int) $row['site_id']] = $row;
+    }
+    return $result;
+}
+
+/**
  * Recent checks for a site, newest first — used for the uptime timeline.
  */
 function check_history_for_site(int $siteId, int $limit = 30): array
@@ -1523,6 +1553,35 @@ function uptime_percent_for_site(int $siteId, int $days = 7): ?float
     }
 
     return round(((int) $row['up_count'] / (int) $row['total']) * 100, 1);
+}
+
+/**
+ * Uptime percentage over the last N days for every given site in one
+ * query (site_id => percent|null) — the batch counterpart of
+ * uptime_percent_for_site(), used where a page loops over many sites.
+ */
+function uptime_percents_for_sites(array $siteIds, int $days = 7): array
+{
+    $siteIds = array_values(array_unique(array_map('intval', $siteIds)));
+    if (!$siteIds) {
+        return [];
+    }
+
+    $placeholders = implode(',', array_fill(0, count($siteIds), '?'));
+    $stmt = get_db()->prepare(
+        "SELECT site_id, COUNT(*) AS total, SUM(is_up) AS up_count
+         FROM site_checks
+         WHERE site_id IN ($placeholders) AND checked_at >= DATE_SUB(NOW(), INTERVAL ? DAY)
+         GROUP BY site_id"
+    );
+    $stmt->execute([...$siteIds, $days]);
+
+    $result = [];
+    foreach ($stmt->fetchAll() as $row) {
+        $total = (int) $row['total'];
+        $result[(int) $row['site_id']] = $total > 0 ? round(((int) $row['up_count'] / $total) * 100, 1) : null;
+    }
+    return $result;
 }
 
 /**

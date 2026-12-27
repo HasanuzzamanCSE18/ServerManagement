@@ -19,8 +19,9 @@ $backupWarnDays = (int) get_setting('backup_warn_days', '7');
 $summary = ['green' => 0, 'yellow' => 0, 'red' => 0, 'unchecked' => 0];
 
 $rows = [];
+$checksBySite = latest_checks_for_sites(array_map(fn($s) => (int) $s['id'], $sites));
 foreach ($sites as $site) {
-    $check = latest_check_for_site((int) $site['id']);
+    $check = $checksBySite[(int) $site['id']] ?? null;
     $rows[] = ['site' => $site, 'check' => $check];
     $summary[$check ? $check['risk_level'] : 'unchecked']++;
 }

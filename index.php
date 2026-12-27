@@ -18,8 +18,10 @@ $rows = [];
 $summary = ['green' => 0, 'yellow' => 0, 'red' => 0, 'unchecked' => 0];
 $serverOptions = []; // id => name, for the filter dropdown
 
+$checksBySite = latest_checks_for_sites(array_map(fn($s) => (int) $s['id'], $sites));
+
 foreach ($sites as $site) {
-    $check = latest_check_for_site((int) $site['id']);
+    $check = $checksBySite[(int) $site['id']] ?? null;
     $rows[] = ['site' => $site, 'check' => $check];
     if (!$check) {
         $summary['unchecked']++;

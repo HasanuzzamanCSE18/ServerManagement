@@ -29,9 +29,13 @@ fputcsv($out, [
     'হোস্টিং রিনিউয়াল', 'CMS', 'CMS ভার্সন', 'ব্যাকআপ স্ট্যাটাস', 'শেষ চেক',
 ]);
 
+$siteIds = array_map(fn($s) => (int) $s['id'], $sites);
+$checksBySite = latest_checks_for_sites($siteIds);
+$uptimeBySite = uptime_percents_for_sites($siteIds, 7);
+
 foreach ($sites as $site) {
-    $check = latest_check_for_site((int) $site['id']);
-    $uptime7 = uptime_percent_for_site((int) $site['id'], 7);
+    $check = $checksBySite[(int) $site['id']] ?? null;
+    $uptime7 = $uptimeBySite[(int) $site['id']] ?? null;
     $backupInfo = $check ? backup_status_summary($check, $backupWarnDays) : ['label' => '-'];
 
     fputcsv($out, [
